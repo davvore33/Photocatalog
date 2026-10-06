@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS image_tags (
 );
 
 CREATE INDEX IF NOT EXISTS idx_images_hash     ON images(file_hash);
+CREATE INDEX IF NOT EXISTS idx_images_stat     ON images(file_size, mtime);
 CREATE INDEX IF NOT EXISTS idx_images_datetime ON images(exif_datetime_original);
 CREATE INDEX IF NOT EXISTS idx_images_sort     ON images(exif_datetime_original DESC, added_at DESC);
 CREATE INDEX IF NOT EXISTS idx_images_camera   ON images(exif_camera_model);
@@ -98,6 +99,12 @@ def get_images_by_hash(conn: sqlite3.Connection, file_hash: str) -> list[sqlite3
     """Every row with this content hash: identical copies of a file share one hash."""
     return conn.execute(
         "SELECT * FROM images WHERE file_hash = ? ORDER BY id", (file_hash,)
+    ).fetchall()
+
+
+def get_images_by_fingerprint(conn: sqlite3.Connection, size: int, mtime: float) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT * FROM images WHERE file_size = ? AND mtime = ? ORDER BY id", (size, mtime)
     ).fetchall()
 
 

@@ -38,7 +38,7 @@ photocatalog prune                         # remove entries for files that no lo
 photocatalog compact                       # strip unused EXIF blobs from older entries and shrink the DB
 ```
 
-The catalog (`~/.photocatalog/catalog.db`) and thumbnails (`~/.photocatalog/thumbnails/`) live outside the repository. Scanning is incremental and resumable: re-running `scan` on the same folder skips unchanged files and resumes tagging where it left off. Moved or renamed files keep their tags, identical copies of a file are cataloged separately (reusing the original's tags instead of re-tagging), and a corrupt image is skipped with a warning instead of aborting the scan. If Ollama is unreachable or the model isn't pulled, tagging stops right away and the remaining images stay pending (they are *not* marked as errors). `scan --prune` only removes entries under the scanned folder; use `photocatalog prune` to check the whole catalog.
+The catalog (`~/.photocatalog/catalog.db`) and thumbnails (`~/.photocatalog/thumbnails/`) live outside the repository. Scanning is incremental and resumable: re-running `scan` on the same folder skips unchanged files and resumes tagging where it left off. Moved or renamed files keep their tags (a disk remounted under another name, e.g. `Untitled 1`, is recognized by name/size/date without re-reading every file), identical copies of a file are cataloged separately (reusing the original's tags instead of re-tagging), and a corrupt image is skipped with a warning instead of aborting the scan. If Ollama is unreachable or the model isn't pulled, tagging stops right away and the remaining images stay pending (they are *not* marked as errors). `scan --prune` only removes entries under the scanned folder; use `photocatalog prune` to check the whole catalog.
 
 ### Scanning from the browser
 
@@ -58,6 +58,10 @@ The app starts `photocatalog serve` on the default catalog if it isn't already r
 ### Always-visible scan status
 
 Whenever a scan is running (started from the browser), a small badge appears at the top-right of **every** page — not just `/scan` — showing the current phase (scanning/tagging/stopping) and folder. Clicking it jumps straight to `/scan`, where the progress panel and the stop button are. A CLI-triggered `scan` isn't tracked by this badge (it's a separate process from the web server), only scans started from the browser are.
+
+### Opening the original
+
+The detail page has **Open** (the file's default app, e.g. Preview or Lightroom for RAW) and **Show in Finder** buttons. They act on the machine running the viewer, so they only answer requests from that machine.
 
 ### Language
 

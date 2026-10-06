@@ -96,8 +96,8 @@ function render(status) {
 
   const counts = status.counts || {};
 
-  let html = '<h2>' + phaseLabel(status) + '</h2>';
-  html += '<p>' + T.folder_label + ': <code>' + (status.folder || '') + '</code></p>';
+  let html = '<h2>' + escapeHtml(phaseLabel(status)) + '</h2>';
+  html += '<p>' + escapeHtml(T.folder_label) + ': <code>' + escapeHtml(status.folder) + '</code></p>';
   html += '<p>' + (counts.scanned || 0) + ' ' + T.files_seen + '</p>';
   if (status.elapsed_seconds !== null && status.elapsed_seconds !== undefined) {
     html += '<p>' + T.elapsed_label + ': ' + status.elapsed_seconds.toFixed(1) + 's</p>';
@@ -116,7 +116,7 @@ function render(status) {
   html += '</ul>';
 
   if (status.status === 'error') {
-    html += '<p class="error">' + status.error + '</p>';
+    html += '<p class="error">' + escapeHtml(status.error) + '</p>';
   }
   if (status.status === 'done' || status.status === 'cancelled') {
     html += '<p><a href="' + T.catalog_url + '">' + T.go_to_catalog + '</a></p>';
@@ -137,7 +137,7 @@ async function poll() {
 
 const scanForm = document.querySelector('.scan-form');
 scanForm.addEventListener('submit', (event) => {
-  const browsePath = "{{ browse_path }}";
+  const browsePath = {{ browse_path | string | tojson }};
   const segments = browsePath.split('/').filter(Boolean);
   const risky = segments.length <= 1; // e.g. "/", "/Users", "/System", "/Volumes"
   if (risky && !confirm(T.confirm_risky.replace('{path}', browsePath))) {

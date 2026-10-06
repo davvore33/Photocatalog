@@ -6,9 +6,13 @@
 
 <div class="detail">
   <div class="detail-image">
-    <a href="{{ url_for('original', image_id=image.id) }}" target="_blank">
-      <img src="{{ url_for('thumb', image_id=image.id) }}" alt="">
-    </a>
+    <img class="openable" src="{{ url_for('thumb', image_id=image.id) }}" alt=""
+         data-open-url="{{ url_for('open_original', image_id=image.id) }}" title="{{ t('detail.open_button') }}">
+    <div class="open-actions">
+      <button type="button" data-open-url="{{ url_for('open_original', image_id=image.id) }}">{{ t('detail.open_button') }}</button>
+      <button type="button" data-open-url="{{ url_for('open_original', image_id=image.id, reveal=1) }}">{{ t('detail.reveal_button') }}</button>
+      <span class="error" id="open-error" hidden>{{ t('detail.open_failed') }}</span>
+    </div>
   </div>
 
   <div class="detail-info">
@@ -54,5 +58,20 @@
     {% endif %}
   </div>
 </div>
+
+<script>
+document.querySelectorAll('[data-open-url]').forEach((el) => {
+  el.addEventListener('click', async () => {
+    const error = document.getElementById('open-error');
+    error.hidden = true;
+    try {
+      const res = await fetch(el.dataset.openUrl, { method: 'POST' });
+      error.hidden = res.ok;
+    } catch (e) {
+      error.hidden = false;
+    }
+  });
+});
+</script>
 
 {% endblock %}

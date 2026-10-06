@@ -1,7 +1,10 @@
 import csv
 import io
 import json
+import logging
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -9,6 +12,10 @@ from flask import Flask, Response, abort, g, jsonify, redirect, render_template,
 
 from .. import config, db, logging_setup, thumbnails
 from . import i18n, jobs
+
+logger = logging.getLogger(__name__)
+
+_LOOPBACK_ADDRS = {"127.0.0.1", "::1"}
 
 EXPORT_COLUMNS = [
     "filename",
@@ -55,6 +62,17 @@ def _safe_next(target: str | None) -> str:
     if target and target.startswith("/") and not target.startswith("//") and "\\" not in target:
         return target
     return url_for("index")
+
+
+def _open_with_system(path: Path, reveal: bool) -> None:
+    """Hand the file to the OS: its default app, or the file manager with it selected."""
+    if sys.platform == "darwin":
+        cmd = ["open", "-R", str(path)] if reveal else ["open", str(path)]
+    elif sys.platform.startswith("win"):
+        cmd = ["explorer", f"/select,{path}"] if reveal else ["cmd", "/c", "start", "", str(path)]
+    else:
+        cmd = ["xdg-open", str(path.parent if reveal else path)]
+    subprocess.run(cmd, check=True, capture_output=True, timeout=15)
 
 
 def _parse_filters(args) -> tuple[str, list, dict]:
@@ -387,8 +405,12 @@ def create_app(db_path: Path) -> Flask:
         jobs.request_stop()
         return redirect(url_for("scan_page", path=request.form.get("folder", "")))
 
-    @app.route("/original/<int:image_id>")
-    def original(image_id: int):
+    @app.route("/open/<int:image_id>", methods=["POST"])
+    def open_original(image_id: int):
+        # This launches apps on the machine running the server, so only that machine's
+        # own browser may ask (matters if someone runs `serve --host 0.0.0.0`).
+        if request.remote_addr not in _LOOPBACK_ADDRS:
+            abort(403)
         conn = get_conn()
         row = db.get_image(conn, image_id)
         if row is None:
@@ -396,6 +418,12 @@ def create_app(db_path: Path) -> Flask:
         path = Path(row["path"])
         if not path.exists():
             abort(404)
-        return send_file(path)
+        reveal = request.args.get("reveal") == "1"
+        try:
+            _open_with_system(path, reveal)
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.warning("could not open %s (reveal=%s): %s", path, reveal, exc)
+            return jsonify(error=str(exc)), 500
+        return "", 204
 
     return app

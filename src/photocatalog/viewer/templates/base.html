@@ -45,6 +45,14 @@
       scan_status_url: {{ url_for('scan_status') | tojson }},
     };
 
+    // Folder names, model names and error messages come from disk/user input: never
+    // put them into innerHTML unescaped.
+    function escapeHtml(value) {
+      return String(value ?? '').replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      }[c]));
+    }
+
     function phaseLabel(status) {
       if (status.phase === 'tagging') {
         return T.phase_tagging_prefix + ' ' + (status.model || '');

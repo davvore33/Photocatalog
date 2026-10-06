@@ -30,6 +30,9 @@ TRANSLATIONS = {
         "detail.dominant_color_heading": "Colore dominante",
         "detail.exif_heading": "EXIF",
         "detail.no_exif": "Nessun dato EXIF.",
+        "detail.open_button": "Apri",
+        "detail.reveal_button": "Mostra nel Finder",
+        "detail.open_failed": "Impossibile aprire il file (il disco è collegato?).",
 
         "scan.heading": "Scansiona una cartella",
         "scan.error_notfound": "Il percorso indicato non è una cartella valida.",
@@ -99,6 +102,9 @@ TRANSLATIONS = {
         "detail.dominant_color_heading": "Dominant color",
         "detail.exif_heading": "EXIF",
         "detail.no_exif": "No EXIF data.",
+        "detail.open_button": "Open",
+        "detail.reveal_button": "Show in Finder",
+        "detail.open_failed": "Could not open the file (is the drive connected?).",
 
         "scan.heading": "Scan a folder",
         "scan.error_notfound": "The given path is not a valid folder.",

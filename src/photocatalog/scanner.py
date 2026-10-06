@@ -54,6 +54,16 @@ def _drop_thumbnail_if_unused(conn: sqlite3.Connection, file_hash: str) -> None:
         thumbnails.thumbnail_path(file_hash).unlink(missing_ok=True)
 
 
+def _vanished_twin(
+    conn: sqlite3.Connection, path: Path, size: int, mtime: float
+) -> sqlite3.Row | None:
+    """A cataloged row with this file's name, size and mtime whose own path no longer exists."""
+    for row in db.get_images_by_fingerprint(conn, size, mtime):
+        if Path(row["path"]).name == path.name and not Path(row["path"]).exists():
+            return row
+    return None
+
+
 def _insert_duplicate(
     conn: sqlite3.Connection, original: sqlite3.Row, path_str: str, size: int, mtime: float
 ) -> None:
@@ -157,6 +167,16 @@ def scan_stage_a(
         if existing and existing["file_size"] == size and existing["mtime"] == mtime:
             summary.unchanged += 1
             continue
+
+        # Same name, size and mtime as a row whose file is gone: the same file seen from a
+        # new path (typically a disk remounted as "Untitled 1"). Repoint it and keep the
+        # stored hash instead of re-reading the whole file.
+        if existing is None:
+            vanished = _vanished_twin(conn, path, size, mtime)
+            if vanished is not None:
+                db.update_image(conn, vanished["id"], {"path": path_str, "updated_at": _now()})
+                summary.moved += 1
+                continue
 
         try:
             file_hash = sha256_file(path)

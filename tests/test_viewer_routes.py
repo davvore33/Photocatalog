@@ -1,6 +1,8 @@
 import csv
 import io
+import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -297,3 +299,81 @@ def test_grid_ordering_uses_the_composite_index(tmp_path: Path):
     )
     assert "idx_images_sort" in plan
     assert "TEMP B-TREE" not in plan
+
+
+# --- open with the operating system -----------------------------------------
+
+
+@pytest.fixture
+def on_disk(tmp_path: Path):
+    photo = tmp_path / "photo.jpg"
+    photo.write_bytes(b"jpeg")
+    client, (image_id, missing_id) = _make_client(
+        tmp_path, [{"path": str(photo)}, {"path": str(tmp_path / "gone.jpg")}]
+    )
+    return client, image_id, missing_id, photo
+
+
+def test_open_launches_the_default_app(on_disk, monkeypatch):
+    client, image_id, _, photo = on_disk
+    monkeypatch.setattr("photocatalog.viewer.app.sys.platform", "darwin")
+    with patch("photocatalog.viewer.app.subprocess.run") as run:
+        assert client.post(f"/open/{image_id}").status_code == 204
+    assert run.call_args.args[0] == ["open", str(photo)]
+
+
+def test_open_with_reveal_selects_the_file_in_finder(on_disk, monkeypatch):
+    client, image_id, _, photo = on_disk
+    monkeypatch.setattr("photocatalog.viewer.app.sys.platform", "darwin")
+    with patch("photocatalog.viewer.app.subprocess.run") as run:
+        assert client.post(f"/open/{image_id}?reveal=1").status_code == 204
+    assert run.call_args.args[0] == ["open", "-R", str(photo)]
+
+
+def test_open_missing_file_is_404_and_launches_nothing(on_disk):
+    client, _, missing_id, _ = on_disk
+    with patch("photocatalog.viewer.app.subprocess.run") as run:
+        assert client.post(f"/open/{missing_id}").status_code == 404
+        assert client.post("/open/9999").status_code == 404
+    run.assert_not_called()
+
+
+def test_open_reports_failure_from_the_os(on_disk):
+    client, image_id, _, _ = on_disk
+    err = subprocess.CalledProcessError(1, ["open"])
+    with patch("photocatalog.viewer.app.subprocess.run", side_effect=err):
+        resp = client.post(f"/open/{image_id}")
+    assert resp.status_code == 500
+    assert "error" in resp.get_json()
+
+
+def test_open_refuses_requests_from_other_machines(on_disk):
+    client, image_id, _, _ = on_disk
+    with patch("photocatalog.viewer.app.subprocess.run") as run:
+        resp = client.post(f"/open/{image_id}", environ_base={"REMOTE_ADDR": "192.168.1.20"})
+    assert resp.status_code == 403
+    run.assert_not_called()
+
+
+def test_open_refuses_cross_site_pages(on_disk):
+    client, image_id, _, _ = on_disk
+    with patch("photocatalog.viewer.app.subprocess.run") as run:
+        resp = client.post(f"/open/{image_id}", headers={"Origin": "http://evil.example"})
+    assert resp.status_code == 403
+    run.assert_not_called()
+
+
+def test_detail_page_offers_open_buttons(on_disk):
+    client, image_id, _, _ = on_disk
+    html = client.get(f"/image/{image_id}").get_data(as_text=True)
+    assert f"/open/{image_id}?reveal=1" in html
+    assert "Mostra nel Finder" in html
+    title = html.split("<title>", 1)[1].split("</title>", 1)[0]
+    assert title == "photo.jpg - Photocatalog"  # the button script must not leak into another block
+
+
+def test_scan_page_escapes_untrusted_values(client):
+    html = client.get("/scan?path=/tmp").get_data(as_text=True)
+    assert "escapeHtml(status.folder)" in html
+    assert "escapeHtml(status.error)" in html
+    assert 'const browsePath = "/' in html  # JSON string literal, not HTML-escaped text

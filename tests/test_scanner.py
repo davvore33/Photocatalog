@@ -356,3 +356,54 @@ def test_thumbnail_respects_exif_orientation_after_draft_decode(tmp_path: Path):
     row = db.get_image_by_path(conn, str(path.resolve()))
     with Image.open(thumbnails.thumbnail_path(row["file_hash"])) as thumb:
         assert thumb.height > thumb.width
+
+
+def test_remounted_disk_is_recognized_without_rehashing(tmp_path: Path):
+    old_root, new_root = tmp_path / "Untitled", tmp_path / "Untitled 1"
+    _solid(old_root / "trip" / "a.jpg", (200, 10, 10))
+    _solid(old_root / "trip" / "b.jpg", (10, 200, 10))
+    conn = db.connect(tmp_path / "catalog.db")
+    _scan_a(conn, old_root)
+    hashes = {r["path"].split("/")[-1]: r["file_hash"] for r in conn.execute("SELECT path, file_hash FROM images")}
+    row_a = db.get_image_by_path(conn, str((old_root / "trip" / "a.jpg").resolve()))
+    db.set_tags(conn, row_a["id"], ["beach"])
+
+    old_root.rename(new_root)  # same files, mounted under another name (mtime is preserved)
+    with patch("photocatalog.scanner.sha256_file", side_effect=AssertionError("re-hashed")):
+        summary = _scan_a(conn, new_root)
+
+    assert (summary.moved, summary.added) == (2, 0)
+    assert _count(conn) == 2
+    moved_a = db.get_image_by_path(conn, str((new_root / "trip" / "a.jpg").resolve()))
+    assert moved_a["id"] == row_a["id"]
+    assert moved_a["file_hash"] == hashes["a.jpg"]  # stored hash kept, not recomputed
+    assert db.get_tags_for_image(conn, moved_a["id"]) == ["beach"]
+
+
+def test_same_name_and_size_but_different_mtime_is_still_hashed(tmp_path: Path):
+    folder = tmp_path / "photos"
+    _solid(folder / "old" / "x.jpg", (200, 10, 10))
+    conn = db.connect(tmp_path / "catalog.db")
+    _scan_a(conn, folder)
+
+    (folder / "old" / "x.jpg").rename(folder / "x.jpg")
+    os.utime(folder / "x.jpg", (time.time() + 100, time.time() + 100))
+    with patch("photocatalog.scanner.sha256_file", wraps=sha256_file) as hashed:
+        summary = _scan_a(conn, folder)
+
+    assert hashed.call_count == 1  # fingerprint differs: fall back to the content hash
+    assert (summary.moved, summary.added) == (1, 0)
+
+
+def test_twin_whose_original_still_exists_is_not_treated_as_moved(tmp_path: Path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    _solid(a / "x.jpg", (200, 10, 10))
+    conn = db.connect(tmp_path / "catalog.db")
+    _scan_a(conn, a)
+    b.mkdir()
+    shutil.copy2(a / "x.jpg", b / "x.jpg")  # copy2 keeps the mtime: a perfect twin
+
+    summary = _scan_a(conn, b)
+
+    assert (summary.added, summary.moved) == (1, 0)
+    assert _count(conn) == 2
