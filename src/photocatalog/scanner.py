@@ -43,6 +43,22 @@ def iter_image_files(folder: Path, skip_raw: bool = False):
             yield path
 
 
+def _format_duration(seconds: float) -> str:
+    seconds = int(seconds)
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        return f"{hours}h{minutes:02d}m"
+    if minutes:
+        return f"{minutes}m{secs:02d}s"
+    return f"{secs}s"
+
+
+def _eta(done: int, total: int, started: float) -> str:
+    """Time left, extrapolated from the wall-clock rate of this stage so far."""
+    return _format_duration((time.monotonic() - started) / done * (total - done))
+
+
 def _is_under(path_str: str, folder: Path) -> bool:
     """True if path_str is `folder` itself or lives anywhere beneath it. `folder` must be resolved."""
     return Path(path_str).is_relative_to(folder)
@@ -155,9 +171,20 @@ def scan_stage_a(
     """
     logger.info("scan stage A starting: folder=%s", folder)
     t0 = time.monotonic()
-    for path in iter_image_files(folder, skip_raw=skip_raw):
+    files = list(iter_image_files(folder, skip_raw=skip_raw))
+    total = len(files)
+    logger.info("scan stage A: found %d image files", total)
+    last_progress = time.monotonic()
+    for path in files:
         if cancel_event is not None and cancel_event.is_set():
             return False
+        if time.monotonic() - last_progress >= config.PROGRESS_LOG_INTERVAL_SECONDS:
+            last_progress = time.monotonic()
+            logger.info(
+                "scan stage A: %d/%d files (%d added, %d updated, %d moved, %d unchanged, %d skipped)",
+                summary.scanned, total, summary.added, summary.updated, summary.moved,
+                summary.unchanged, len(summary.skipped),
+            )
         summary.scanned += 1
         path_str = str(path.resolve())
 
@@ -308,12 +335,13 @@ def scan_stage_b(
     logger.info("scan stage B starting: model=%s images_to_tag=%d", model, len(rows))
     t0 = time.monotonic()
 
-    for row in rows:
+    total = len(rows)
+    for done, row in enumerate(rows, 1):
         if cancel_event is not None and cancel_event.is_set():
             return False
         path = Path(row["path"])
         if not path.exists():
-            logger.warning("skipping %s: file no longer exists", path)
+            logger.warning("[%d/%d] skipping %s: file no longer exists", done, total, path)
             summary.skipped.append(str(path))
             continue
 
@@ -328,7 +356,10 @@ def scan_stage_b(
         except (OSError, vision.VisionError) as exc:
             elapsed = time.monotonic() - tag_start
             db.record_tagging_event(conn, model, elapsed, False, _now())
-            logger.warning("tagging failed for %s after %.1fs (model=%s): %s", path, elapsed, model, exc)
+            logger.warning(
+                "[%d/%d] tagging failed for %s after %.1fs (ETA %s, model=%s): %s",
+                done, total, path, elapsed, _eta(done, total, t0), model, exc,
+            )
             db.update_image(
                 conn,
                 row["id"],
@@ -344,7 +375,10 @@ def scan_stage_b(
 
         elapsed = time.monotonic() - tag_start
         db.record_tagging_event(conn, model, elapsed, True, _now())
-        logger.info("tagged %s in %.1fs (model=%s): %s", path.name, elapsed, model, ", ".join(tags))
+        logger.info(
+            "[%d/%d] tagged %s in %.1fs (ETA %s, model=%s): %s",
+            done, total, path.name, elapsed, _eta(done, total, t0), model, ", ".join(tags),
+        )
 
         db.set_tags(conn, row["id"], tags)
         db.update_image(

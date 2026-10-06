@@ -75,6 +75,8 @@ The **⬇ Export CSV** button downloads every image matching the *current filter
 
 ### Logging and timing telemetry
 
+While `photocatalog scan` runs, progress is printed to the terminal: a count of files found, then an update every 5 seconds during the folder walk (`1200/9000 files (…)`), and one line per tagged image with its position and a time estimate (`[12/340] tagged IMG_0012.jpg in 16.2s (ETA 1h25m, …)`).
+
 Every run (CLI or browser-triggered) logs to **both the terminal and a rotating log file** at `~/.photocatalog/logs/photocatalog.log` (5MB × 3 backups) — scan start/end, per-image tagging results, skipped files, and errors, all timestamped. The CLI's own progress summary (`Scanning ...`, `X tagged, Y errors`) stays as plain output; the log file has the fuller per-file trail, including for scans started from the browser, which previously had no visible output anywhere.
 
 Every tagging attempt's duration is recorded per model in the catalog DB. This powers:

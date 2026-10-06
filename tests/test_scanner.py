@@ -407,3 +407,43 @@ def test_twin_whose_original_still_exists_is_not_treated_as_moved(tmp_path: Path
 
     assert (summary.added, summary.moved) == (1, 0)
     assert _count(conn) == 2
+
+
+# --- progress logging -------------------------------------------------------
+
+
+def test_stage_a_logs_progress_with_totals(tmp_path: Path, caplog, monkeypatch):
+    monkeypatch.setattr(scanner.config, "PROGRESS_LOG_INTERVAL_SECONDS", 0)
+    folder = tmp_path / "photos"
+    _make_photos(folder, 3)
+    conn = db.connect(tmp_path / "catalog.db")
+
+    with caplog.at_level("INFO", logger="photocatalog.scanner"):
+        _scan_a(conn, folder)
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("found 3 image files" in m for m in messages)
+    assert any("/3 files (" in m and "added" in m for m in messages)
+
+
+def test_stage_b_logs_position_and_eta(tmp_path: Path, caplog):
+    folder = tmp_path / "photos"
+    _make_photos(folder, 3)
+    conn = db.connect(tmp_path / "catalog.db")
+    summary = scanner.ScanSummary()
+    scanner.scan_stage_a(conn, folder, summary)
+
+    with caplog.at_level("INFO", logger="photocatalog.scanner"), patch(
+        "photocatalog.vision.generate_tags", return_value=(["x"], "{}")
+    ):
+        scanner.scan_stage_b(conn, summary)
+
+    tagged = [r.getMessage() for r in caplog.records if " tagged " in r.getMessage()]
+    assert [m.split()[0] for m in tagged] == ["[1/3]", "[2/3]", "[3/3]"]
+    assert all("ETA" in m for m in tagged)
+
+
+def test_format_duration():
+    assert scanner._format_duration(42) == "42s"
+    assert scanner._format_duration(125) == "2m05s"
+    assert scanner._format_duration(3900) == "1h05m"

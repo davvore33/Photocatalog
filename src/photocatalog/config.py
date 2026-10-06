@@ -26,3 +26,6 @@ SUPPORTED_EXTENSIONS = {
 }
 
 DEFAULT_PAGE_SIZE = 60
+
+# How often a long-running scan stage logs its progress (also shown on the CLI's stderr).
+PROGRESS_LOG_INTERVAL_SECONDS = 5

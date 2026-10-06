@@ -75,6 +75,8 @@ Il pulsante **⬇ Esporta CSV** scarica tutte le immagini che corrispondono ai *
 
 ### Log e telemetria sui tempi
 
+Mentre `photocatalog scan` gira, l'avanzamento viene stampato nel terminale: quanti file sono stati trovati, poi un aggiornamento ogni 5 secondi durante la scansione della cartella (`1200/9000 files (…)`) e una riga per ogni immagine taggata con la sua posizione e il tempo stimato (`[12/340] tagged IMG_0012.jpg in 16.2s (ETA 1h25m, …)`).
+
 Ogni esecuzione (CLI o avviata dal browser) scrive log **sia sul terminale che su un file rotante** in `~/.photocatalog/logs/photocatalog.log` (5MB × 3 backup) — inizio/fine scan, risultato di ogni tagging, file saltati ed errori, tutti con timestamp. Il riepilogo della CLI (`Scanning ...`, `X tagged, Y errors`) resta com'è; il file di log ha la traccia completa per-file, anche per gli scan avviati dal browser, che prima non avevano alcun output visibile da nessuna parte.
 
 La durata di ogni tentativo di tagging viene registrata per modello nel DB del catalogo. Questo alimenta:
