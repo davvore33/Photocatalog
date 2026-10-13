@@ -3,6 +3,8 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import tags
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS images (
     id                      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -54,6 +56,11 @@ CREATE INDEX IF NOT EXISTS idx_images_camera   ON images(exif_camera_model);
 CREATE INDEX IF NOT EXISTS idx_images_color    ON images(dominant_color_name);
 CREATE INDEX IF NOT EXISTS idx_images_status   ON images(tags_status);
 CREATE INDEX IF NOT EXISTS idx_image_tags_tag  ON image_tags(tag_id);
+
+CREATE TABLE IF NOT EXISTS tag_aliases (
+    alias     TEXT PRIMARY KEY,
+    canonical TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS tagging_events (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -176,7 +183,10 @@ def delete_image(conn: sqlite3.Connection, image_id: int) -> None:
 
 def set_tags(conn: sqlite3.Connection, image_id: int, tag_names: list[str]) -> None:
     conn.execute("DELETE FROM image_tags WHERE image_id = ?", (image_id,))
-    for name in tag_names:
+    for raw in tag_names:
+        name = tags.canonical_name(conn, raw)  # merged/normalized like the existing vocabulary
+        if not name:
+            continue
         conn.execute("INSERT OR IGNORE INTO tags (name) VALUES (?)", (name,))
         tag_id = conn.execute(
             "SELECT id FROM tags WHERE name = ?", (name,)

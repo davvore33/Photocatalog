@@ -4,7 +4,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, db, exif_extract, logging_setup, scanner, vision
+from . import config, db, exif_extract, logging_setup, scanner, tags, vision
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +136,67 @@ def cmd_compact(args: argparse.Namespace) -> int:
     return 0
 
 
+_REASON_LABELS = {
+    "plural": "plural -> existing singular",
+    "synonym": "synonyms",
+    "formatting": "formatting (underscores, case, spaces)",
+    "word order": "same words, different order",
+}
+
+
+def _backup_catalog(conn, db_path: Path) -> Path:
+    import sqlite3
+    from datetime import datetime
+
+    dest = db_path.with_name(f"{db_path.name}.bak-{datetime.now():%Y%m%d-%H%M%S}")
+    target = sqlite3.connect(dest)
+    try:
+        conn.backup(target)
+    finally:
+        target.close()
+    return dest
+
+
+def cmd_tags(args: argparse.Namespace) -> int:
+    db_path = Path(args.db).expanduser()
+    if not db_path.exists():
+        print(f"error: {db_path} does not exist", file=sys.stderr)
+        return 1
+
+    with db.open_db(db_path) as conn:
+        if args.tags_command == "merge":
+            canonical = tags.normalize_name(args.into)
+            aliases = {tags.normalize_name(a): canonical for a in args.aliases}
+            if not canonical or "" in aliases or canonical in aliases:
+                print("error: invalid tag name (empty, junk, or merged into itself)", file=sys.stderr)
+                return 1
+            backup = _backup_catalog(conn, db_path)
+            tags.apply_aliases(conn, aliases)
+            print(f"Merged {', '.join(sorted(aliases))} into '{canonical}' (backup: {backup})")
+            return 0
+
+        plan = tags.plan_consolidation(conn)
+        reasons: dict[str, int] = {}
+        for reason in plan.reasons.values():
+            reasons[reason] = reasons.get(reason, 0) + 1
+        print(f"Tags: {plan.distinct_before} -> {plan.distinct_after} distinct")
+        for reason, label in _REASON_LABELS.items():
+            print(f"  {label}: {reasons.get(reason, 0)}")
+        print(f"  junk to delete: {len(plan.delete)}  {plan.delete[:8]}")
+        print("Largest merges:")
+        biggest = sorted(plan.aliases, key=lambda a: -plan.usage[a])[:20]
+        for alias in biggest:
+            print(f"  {alias} ({plan.usage[alias]}) -> {plan.aliases[alias]}  [{plan.reasons[alias]}]")
+
+        if not args.apply:
+            print("Dry run. Re-run with --apply to merge (the catalog is backed up first).")
+            return 0
+        backup = _backup_catalog(conn, db_path)
+        tags.apply_aliases(conn, plan.aliases, delete=plan.delete)
+        print(f"Applied. Backup: {backup}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="photocatalog")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -184,6 +245,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     compact_p.add_argument("--db", default=str(config.DEFAULT_DB_PATH))
     compact_p.set_defaults(func=cmd_compact)
+
+    tags_p = subparsers.add_parser("tags", help="Consolidate the tag vocabulary")
+    tags_sub = tags_p.add_subparsers(dest="tags_command", required=True)
+    consolidate_p = tags_sub.add_parser(
+        "consolidate", help="Merge plurals, synonyms and spelling variants (dry run unless --apply)"
+    )
+    consolidate_p.add_argument("--db", default=str(config.DEFAULT_DB_PATH))
+    consolidate_p.add_argument("--apply", action="store_true")
+    merge_p = tags_sub.add_parser("merge", help="Merge specific tags into one")
+    merge_p.add_argument("aliases", nargs="+", help="tags to fold into --into")
+    merge_p.add_argument("--into", required=True)
+    merge_p.add_argument("--db", default=str(config.DEFAULT_DB_PATH))
+    tags_p.set_defaults(func=cmd_tags)
 
     return parser
 

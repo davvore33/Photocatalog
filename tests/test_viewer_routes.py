@@ -254,9 +254,9 @@ def test_scan_start_while_busy_shows_a_message(client, tmp_path: Path):
 
 
 def test_export_csv_defuses_formula_injection(tmp_path: Path):
-    client, _ = _make_client(tmp_path, [{"tags": ["=HYPERLINK(\"http://x\")", "ok"]}])
+    client, _ = _make_client(tmp_path, [{"tags": ["=sum(1+1)", "ok"]}])
     rows = _read_csv_rows(client.get("/export.csv"))
-    assert rows[0]["tags"].startswith("'=HYPERLINK")
+    assert rows[0]["tags"].startswith("'=sum")
     assert rows[0]["path"] == "/photos/0.jpg"
 
 
@@ -278,13 +278,13 @@ def test_export_csv_orders_and_joins_tags_and_handles_untagged(tmp_path: Path):
 def test_export_csv_streams_every_row_across_chunk_boundaries(tmp_path: Path):
     big_exif = '{"MakerNote": "' + "x" * 5000 + '"}'  # ~5KB per row => several 64KB chunks
     client, ids = _make_client(
-        tmp_path, [{"exif_json": big_exif, "tags": ["t"]} for _ in range(60)]
+        tmp_path, [{"exif_json": big_exif, "tags": ["tag"]} for _ in range(60)]
     )
     resp = client.get("/export.csv")
     assert resp.get_data().startswith(b"\xef\xbb\xbf")  # BOM exactly once, at the start
     rows = _read_csv_rows(resp)
     assert len(rows) == 60
-    assert all(row["exif_json"] == big_exif and row["tags"] == "t" for row in rows)
+    assert all(row["exif_json"] == big_exif and row["tags"] == "tag" for row in rows)
 
 
 def test_grid_ordering_uses_the_composite_index(tmp_path: Path):

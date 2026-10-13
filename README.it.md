@@ -36,6 +36,8 @@ photocatalog serve                        # avvia il viewer su http://127.0.0.1:
 photocatalog stats                        # statistiche sul catalogo
 photocatalog prune                        # rimuove le voci di file non più esistenti
 photocatalog compact                      # toglie i blob EXIF inutili dalle voci vecchie e riduce il DB
+photocatalog tags consolidate [--apply]   # unisce varianti di plurale/sinonimi/grafia dei tag (di default simula soltanto)
+photocatalog tags merge a b --into c      # unisce tag specifici in uno solo
 ```
 
 Il catalogo (`~/.photocatalog/catalog.db`) e le thumbnail (`~/.photocatalog/thumbnails/`) vivono fuori dal repository. Lo scan è incrementale e ripartibile: ri-lanciare `scan` sulla stessa cartella salta i file invariati e riprende il tagging da dove interrotto. I file spostati o rinominati mantengono i tag (un disco rimontato con un altro nome, es. `Untitled 1`, viene riconosciuto da nome/dimensione/data senza rileggere ogni file), le copie identiche di un file vengono catalogate a parte (riusando i tag dell'originale senza ritaggarle) e un'immagine corrotta viene saltata con un avviso invece di interrompere lo scan. Se Ollama non è raggiungibile o il modello non è stato scaricato, il tagging si ferma subito e le immagini restano in attesa (*non* vengono segnate come errore). `scan --prune` rimuove solo le voci sotto la cartella scansionata; usa `photocatalog prune` per controllare tutto il catalogo.
@@ -62,6 +64,10 @@ Quando uno scan è in corso (avviato dal browser), in alto a destra su **ogni** 
 ### Aprire l'originale
 
 La pagina di dettaglio ha i pulsanti **Apri** (l'app predefinita del file, es. Anteprima o Lightroom per i RAW) e **Mostra nel Finder**. Agiscono sulla macchina che esegue il viewer, quindi rispondono solo a richieste da quella macchina.
+
+### Tenere piccolo il vocabolario dei tag
+
+Il modello descrive le cose in modo diverso da foto a foto, quindi uno stesso concetto finisce in tanti tag (`banner` / `banners`, `street_lamp` / `street lamp`, `raised arm` / `arm raised`). `photocatalog tags consolidate` mostra cosa unirebbe e `--apply` lo fa (dopo aver salvato il catalogo accanto come `catalog.db.bak-<data>`): varianti di grafia/underscore, plurali il cui singolare esiste già (`glasses` volutamente non viene unito a `glass`), le stesse parole in ordine diverso, una breve lista di sinonimi ovvi (`CURATED_ALIASES` in `src/photocatalog/tags.py`, es. `demonstration` → `protest`) e scarti come JSON sfuggito o numeri isolati. Ogni unione viene ricordata in `tag_aliases`, così le scansioni successive usano gli stessi nomi. Su un catalogo reale di 14k foto ha ridotto 4073 tag a 3555.
 
 ### Lingua
 

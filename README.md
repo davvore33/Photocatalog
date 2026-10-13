@@ -36,6 +36,8 @@ photocatalog serve                         # start the viewer at http://127.0.0.
 photocatalog stats                         # catalog statistics
 photocatalog prune                         # remove entries for files that no longer exist
 photocatalog compact                       # strip unused EXIF blobs from older entries and shrink the DB
+photocatalog tags consolidate [--apply]    # merge plural/synonym/spelling variants of tags (dry run by default)
+photocatalog tags merge a b --into c       # fold specific tags into one
 ```
 
 The catalog (`~/.photocatalog/catalog.db`) and thumbnails (`~/.photocatalog/thumbnails/`) live outside the repository. Scanning is incremental and resumable: re-running `scan` on the same folder skips unchanged files and resumes tagging where it left off. Moved or renamed files keep their tags (a disk remounted under another name, e.g. `Untitled 1`, is recognized by name/size/date without re-reading every file), identical copies of a file are cataloged separately (reusing the original's tags instead of re-tagging), and a corrupt image is skipped with a warning instead of aborting the scan. If Ollama is unreachable or the model isn't pulled, tagging stops right away and the remaining images stay pending (they are *not* marked as errors). `scan --prune` only removes entries under the scanned folder; use `photocatalog prune` to check the whole catalog.
@@ -62,6 +64,10 @@ Whenever a scan is running (started from the browser), a small badge appears at 
 ### Opening the original
 
 The detail page has **Open** (the file's default app, e.g. Preview or Lightroom for RAW) and **Show in Finder** buttons. They act on the machine running the viewer, so they only answer requests from that machine.
+
+### Keeping the tag vocabulary small
+
+The vision model words things differently from photo to photo, so one concept ends up under many tags (`banner` / `banners`, `street_lamp` / `street lamp`, `raised arm` / `arm raised`). `photocatalog tags consolidate` shows what it would merge and `--apply` does it (after backing up the catalog next to it as `catalog.db.bak-<timestamp>`): spelling/underscore variants, plurals whose singular already exists (`glasses` is deliberately not merged into `glass`), the same words in a different order, a short list of obvious synonyms (`CURATED_ALIASES` in `src/photocatalog/tags.py`, e.g. `demonstration` → `protest`), and junk such as leaked JSON or bare numbers. Every merge is remembered in `tag_aliases`, so later scans use the same names. On a real 14k-photo catalog this took 4073 tags down to 3555.
 
 ### Language
 

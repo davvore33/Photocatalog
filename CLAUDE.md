@@ -29,6 +29,9 @@ Single package `src/photocatalog/` with a CLI (`cli.py`, argparse subcommands) a
 - Both stages accept a `threading.Event` for cancellation, checked at file boundaries, and return `False` if cancelled.
 - RAW files (ARW/CR2/CR3/NEF/RAF) are never demosaiced: `raw_extract.py` pulls the embedded JPEG preview, and EXIF, color, thumbnail and vision input are all derived from it (true sensor size is still stored as width/height).
 
+### Tags (`tags.py`)
+The vocabulary is kept small by `plan_consolidation`/`apply_aliases` (CLI: `photocatalog tags consolidate [--apply]`, `tags merge`): formatting, plural→existing singular (`NOT_PLURALS` guards false pairs like glasses/glass), word order, `CURATED_ALIASES` synonyms, junk. Merges are stored in `tag_aliases` and `db.set_tags` runs every new tag through `canonical_name`, so scans keep landing on merged names; junk tags are dropped there too. `--apply` backs the catalog up first.
+
 ### Database (`db.py`)
 `images.orientation` (`landscape`/`portrait`/`square`) is the *displayed* orientation: stored `width`/`height` are raw pixels (RAW: sensor size, so almost everything looked landscape) and `exif_extract.display_orientation` applies the EXIF Orientation tag (5-8 swap axes). `connect()` runs `_migrate` for catalogs created before a column existed (ALTER + backfill from stored data); follow that pattern for new columns.
 
