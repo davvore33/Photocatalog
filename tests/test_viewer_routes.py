@@ -408,3 +408,51 @@ def test_orientation_is_exported_and_kept_in_the_export_link(oriented):
     assert "orientation=portrait" in html.split("export.csv", 1)[1].split('"', 1)[0]
     rows = _read_csv_rows(client.get("/export.csv?orientation=portrait"))
     assert [r["orientation"] for r in rows] == ["portrait", "portrait"]
+
+
+# --- calendar date pickers ----------------------------------------------------
+
+
+def test_home_page_title_and_calendar_assets(client):
+    html = client.get("/").get_data(as_text=True)
+    title = html.split("<title>", 1)[1].split("</title>", 1)[0]
+    assert title == "Photocatalog"  # a script appended to the wrong block would leak into <title>
+    assert "window.CALENDAR_CONFIG" in html
+    assert 'src="/static/calendar.js"' in html
+    assert client.get("/static/calendar.js").status_code == 200
+    assert 'name="from"' in html and 'name="to"' in html
+
+
+@pytest.fixture
+def busy_days(tmp_path: Path):
+    client, ids = _make_client(
+        tmp_path,
+        [
+            {"exif_datetime_original": "2024:03:01 08:00:00", "tags": ["beach"], "orientation": "landscape"},
+            {"exif_datetime_original": "2024:03:01 19:30:00", "tags": ["beach", "sunset"], "orientation": "portrait"},
+            {"exif_datetime_original": "2024:03:01 23:59:59", "tags": ["city"], "orientation": "landscape"},
+            {"exif_datetime_original": "2024:12:20 09:00:00", "tags": ["beach"], "orientation": "landscape"},
+            {"exif_datetime_original": None, "tags": ["beach"]},
+            {"exif_datetime_original": "garbage", "tags": ["beach"]},
+        ],
+    )
+    return client
+
+
+def test_day_counts_groups_photos_by_day(busy_days):
+    resp = busy_days.get("/api/day-counts")
+    assert resp.status_code == 200
+    assert resp.get_json() == {"2024-03-01": 3, "2024-12-20": 1}  # undated and malformed ones are left out
+
+
+def test_day_counts_respect_other_filters(busy_days):
+    assert busy_days.get("/api/day-counts?tags=beach").get_json() == {"2024-03-01": 2, "2024-12-20": 1}
+    assert busy_days.get("/api/day-counts?orientation=portrait").get_json() == {"2024-03-01": 1}
+    assert busy_days.get("/api/day-counts?tags=nothing").get_json() == {}
+
+
+def test_day_counts_ignore_the_date_filters_themselves(busy_days):
+    # the calendar must keep showing days outside the range currently selected
+    assert busy_days.get("/api/day-counts?from=2024-12-01&to=2024-12-31").get_json() == {
+        "2024-03-01": 3, "2024-12-20": 1,
+    }

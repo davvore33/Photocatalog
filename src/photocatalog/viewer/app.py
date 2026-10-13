@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
+from werkzeug.datastructures import MultiDict
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_file, url_for
 
 from .. import config, db, logging_setup, thumbnails
@@ -269,6 +270,20 @@ def create_app(db_path: Path) -> Flask:
             all_tags=all_tags,
             back_qs=request.query_string.decode(),
         )
+
+    @app.route("/api/day-counts")
+    def day_counts():
+        """Photos per day (for the date pickers), under the same filters as the grid except the dates."""
+        conn = get_conn()
+        args = MultiDict((k, v) for k, v in request.args.items(multi=True) if k not in ("from", "to"))
+        where, params, _filters = _parse_filters(args)
+        rows = conn.execute(
+            "SELECT REPLACE(SUBSTR(exif_datetime_original, 1, 10), ':', '-') AS day, COUNT(*) AS n "
+            f"FROM images WHERE {where} AND exif_datetime_original IS NOT NULL "
+            "GROUP BY day HAVING LENGTH(day) = 10",
+            params,
+        ).fetchall()
+        return jsonify({row["day"]: row["n"] for row in rows})
 
     @app.route("/export.csv")
     def export_csv():

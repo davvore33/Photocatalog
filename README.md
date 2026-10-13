@@ -77,6 +77,8 @@ The header has an **IT / EN** switch — it sets a cookie and immediately re-ren
 
 The tag filter is a multi-select (⌘/Ctrl-click to pick several) with an **AND / OR** toggle: AND requires every selected tag on the image, OR requires at least one. Selected tags also show as removable pills. Opening a photo and clicking "Back to catalog" now returns to that exact filtered/paginated view instead of resetting it.
 
+The **from / to** fields open popup calendars: every day that has photos carries a dot whose intensity grows (on a log scale) with how many there are, under the other filters currently applied. Click a day to fill the field, **Clear** to empty it, Esc to close; typing a date or a month (`2024-03`) still works.
+
 An **orientation** filter (landscape / portrait / square) uses the photo as *displayed*: the stored width/height are the raw pixels (the sensor, for RAW), so the EXIF Orientation tag is applied (a camera held vertically stores landscape pixels). Catalogs from older versions get the new column filled automatically on first open, from data already stored, without touching the files.
 
 The **⬇ Export CSV** button downloads every image matching the *current filters* (not just the visible page) as a CSV: filename, path, dimensions, format, size, camera/lens/date/GPS from EXIF, dominant color, tags, and the full raw EXIF JSON.

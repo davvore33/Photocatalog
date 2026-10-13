@@ -26,8 +26,8 @@
     {% endfor %}
   </select>
 
-  <input type="text" name="from" placeholder="{{ t('index.date_from') }}" value="{{ filters.from }}">
-  <input type="text" name="to" placeholder="{{ t('index.date_to') }}" value="{{ filters.to }}">
+  <span class="date-field"><input type="text" name="from" class="date-input" autocomplete="off" placeholder="{{ t('index.date_from') }}" value="{{ filters.from }}"></span>
+  <span class="date-field"><input type="text" name="to" class="date-input" autocomplete="off" placeholder="{{ t('index.date_to') }}" value="{{ filters.to }}"></span>
 
   <div class="tag-filter">
     <span class="tag-filter-label">{{ t('index.tags_label') }}</span>
@@ -83,5 +83,20 @@
   {% endif %}
 </nav>
 {% endif %}
+
+<script>
+window.CALENDAR_CONFIG = {
+  lang: {{ current_lang | tojson }},
+  url: {{ url_for('day_counts') | tojson }},
+  prev: {{ t('calendar.prev') | tojson }},
+  next: {{ t('calendar.next') | tojson }},
+  clear: {{ t('calendar.clear') | tojson }},
+  less: {{ t('calendar.less') | tojson }},
+  more: {{ t('calendar.more') | tojson }},
+  photo_one: {{ t('calendar.photo_one') | tojson }},
+  photo_many: {{ t('calendar.photo_many') | tojson }},
+};
+</script>
+<script src="{{ url_for('static', filename='calendar.js') }}"></script>
 
 {% endblock %}
