@@ -447,3 +447,19 @@ def test_format_duration():
     assert scanner._format_duration(42) == "42s"
     assert scanner._format_duration(125) == "2m05s"
     assert scanner._format_duration(3900) == "1h05m"
+
+
+def test_stage_a_stores_displayed_orientation(tmp_path: Path):
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    exif = Image.Exif()
+    exif[0x0112] = 8  # shot vertically: stored landscape, displayed portrait
+    Image.new("RGB", (1600, 1000), (20, 20, 200)).save(folder / "vertical.jpg", "JPEG", exif=exif)
+    Image.new("RGB", (1600, 1000), (20, 200, 20)).save(folder / "wide.jpg", "JPEG")
+    conn = db.connect(tmp_path / "catalog.db")
+
+    _scan_a(conn, folder)
+
+    stored = {Path(r["path"]).name: (r["width"], r["height"], r["orientation"]) for r in conn.execute("SELECT * FROM images")}
+    assert stored["vertical.jpg"] == (1600, 1000, "portrait")  # true pixel size is kept
+    assert stored["wide.jpg"] == (1600, 1000, "landscape")

@@ -18,7 +18,7 @@
   <div class="detail-info">
     <h1>{{ image.path.split('/')[-1] }}</h1>
     <p class="path">{{ image.path }}</p>
-    <p>{{ image.width }} &times; {{ image.height }} &middot; {{ image.format }} &middot; {{ (image.file_size / 1024) | round(1) }} KB</p>
+    <p>{{ image.width }} &times; {{ image.height }}{% if image.orientation %} ({{ t('orientation.' + image.orientation) }}){% endif %} &middot; {{ image.format }} &middot; {{ (image.file_size / 1024) | round(1) }} KB</p>
 
     <h2>{{ t('detail.tags_heading') }}</h2>
     {% if tags %}

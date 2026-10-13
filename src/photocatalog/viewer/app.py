@@ -17,11 +17,14 @@ logger = logging.getLogger(__name__)
 
 _LOOPBACK_ADDRS = {"127.0.0.1", "::1"}
 
+ORIENTATIONS = ("landscape", "portrait", "square")
+
 EXPORT_COLUMNS = [
     "filename",
     "path",
     "width",
     "height",
+    "orientation",
     "format",
     "file_size_bytes",
     "camera_make",
@@ -83,6 +86,9 @@ def _parse_filters(args) -> tuple[str, list, dict]:
         tag_mode = "and"
     camera = args.get("camera", "").strip()
     color = args.get("color", "").strip()
+    orientation = args.get("orientation", "").strip()
+    if orientation not in ORIENTATIONS:
+        orientation = ""
     search = args.get("q", "").strip()
     date_from = args.get("from", "").strip()
     date_to = args.get("to", "").strip()
@@ -115,6 +121,10 @@ def _parse_filters(args) -> tuple[str, list, dict]:
         clauses.append("images.dominant_color_name = ?")
         params.append(color)
 
+    if orientation:
+        clauses.append("images.orientation = ?")
+        params.append(orientation)
+
     if search:
         clauses.append(
             "images.id IN (SELECT it3.image_id FROM image_tags it3 "
@@ -137,6 +147,7 @@ def _parse_filters(args) -> tuple[str, list, dict]:
         "tag_mode": tag_mode,
         "camera": camera,
         "color": color,
+        "orientation": orientation,
         "q": search,
         "from": date_from,
         "to": date_to,
@@ -266,7 +277,7 @@ def create_app(db_path: Path) -> Flask:
         # Tags come from a correlated subquery (one pass, no query per row), and only the
         # exported columns are read: exif_json alone averages tens of KB per image.
         list_sql = (
-            "SELECT path, width, height, format, file_size, exif_camera_make, "
+            "SELECT path, width, height, orientation, format, file_size, exif_camera_make, "
             "exif_camera_model, exif_lens_model, exif_datetime_original, exif_gps_lat, "
             "exif_gps_lon, dominant_color_name, dominant_color_hex, tags_status, "
             "added_at, exif_json, "
@@ -301,6 +312,7 @@ def create_app(db_path: Path) -> Flask:
                             row["path"],
                             row["width"],
                             row["height"],
+                            row["orientation"],
                             row["format"],
                             row["file_size"],
                             row["exif_camera_make"],

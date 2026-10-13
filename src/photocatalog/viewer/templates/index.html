@@ -19,6 +19,13 @@
     {% endfor %}
   </select>
 
+  <select name="orientation">
+    <option value="">{{ t('index.all_orientations') }}</option>
+    {% for o in ('landscape', 'portrait', 'square') %}
+      <option value="{{ o }}" {% if o == filters.orientation %}selected{% endif %}>{{ t('orientation.' + o) }}</option>
+    {% endfor %}
+  </select>
+
   <input type="text" name="from" placeholder="{{ t('index.date_from') }}" value="{{ filters.from }}">
   <input type="text" name="to" placeholder="{{ t('index.date_to') }}" value="{{ filters.to }}">
 

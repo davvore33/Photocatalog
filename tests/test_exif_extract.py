@@ -156,3 +156,32 @@ def test_compact_command_slims_existing_rows(tmp_path):
     conn = db.connect(db_path)
     (stored,) = conn.execute("SELECT exif_json FROM images").fetchone()
     assert json.loads(stored) == {"Exif": {"FNumber": 2.8}}
+
+
+# --- orientation ------------------------------------------------------------
+
+
+def _exif(orientation):
+    return {"0th": {"Orientation": orientation}} if orientation is not None else {}
+
+
+def test_display_orientation_follows_pixels_when_not_rotated():
+    assert exif_extract.display_orientation(6000, 4000, _exif(1)) == "landscape"
+    assert exif_extract.display_orientation(4000, 6000, _exif(1)) == "portrait"
+    assert exif_extract.display_orientation(6000, 4000, {}) == "landscape"
+    assert exif_extract.display_orientation(6000, 4000, None) == "landscape"
+
+
+def test_display_orientation_swaps_axes_for_rotated_exif_values():
+    for rotated in (5, 6, 7, 8):  # a camera held vertically: landscape pixels, portrait photo
+        assert exif_extract.display_orientation(6000, 4000, _exif(rotated)) == "portrait"
+        assert exif_extract.display_orientation(4000, 6000, _exif(rotated)) == "landscape"
+    for upright in (2, 3, 4):  # flips and 180 degrees keep the axes
+        assert exif_extract.display_orientation(6000, 4000, _exif(upright)) == "landscape"
+
+
+def test_display_orientation_edge_cases():
+    assert exif_extract.display_orientation(500, 500, _exif(1)) == "square"
+    assert exif_extract.display_orientation(None, 4000, _exif(1)) is None
+    assert exif_extract.display_orientation(0, 0, _exif(1)) is None
+    assert exif_extract.display_orientation(6000, 4000, {"0th": {"Orientation": "junk"}}) == "landscape"

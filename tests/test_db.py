@@ -123,3 +123,39 @@ def test_delete_image(tmp_path: Path):
     )
     db.delete_image(conn, image_id)
     assert db.get_image(conn, image_id) is None
+
+
+def test_connect_adds_and_backfills_orientation_on_an_old_catalog(tmp_path):
+    import json
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)  # a catalog written before the orientation column existed
+    old_schema = db.SCHEMA.replace("    orientation             TEXT,\n", "")
+    assert "orientation" not in old_schema
+    old.executescript(old_schema)
+    rows = [
+        ("/vertical.arw", 6000, 4000, json.dumps({"0th": {"Orientation": 8}})),
+        ("/wide.arw", 6000, 4000, json.dumps({"0th": {"Orientation": 1}})),
+        ("/noexif.png", 800, 1200, None),
+        ("/nosize.png", None, None, None),
+    ]
+    for i, (p, w, h, exif) in enumerate(rows):
+        old.execute(
+            "INSERT INTO images (path, file_hash, file_size, mtime, width, height, added_at, updated_at, exif_json) "
+            "VALUES (?, ?, 1, 1.0, ?, ?, 'x', 'x', ?)", (p, str(i), w, h, exif),
+        )
+    old.commit()
+    old.close()
+
+    conn = db.connect(path)
+    got = dict(conn.execute("SELECT path, orientation FROM images").fetchall())
+    assert got == {
+        "/vertical.arw": "portrait", "/wide.arw": "landscape", "/noexif.png": "portrait", "/nosize.png": None,
+    }
+
+    conn.execute("UPDATE images SET orientation = 'square' WHERE path = '/wide.arw'")
+    conn.commit()
+    conn.close()
+    again = db.connect(path)  # must not recompute or fail on a second open
+    assert again.execute("SELECT orientation FROM images WHERE path = '/wide.arw'").fetchone()[0] == "square"

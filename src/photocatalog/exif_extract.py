@@ -181,6 +181,25 @@ def _extract_raw_exif(path: Path, fallback_bytes: bytes | None) -> dict:
     return {}
 
 
+def display_orientation(width: int | None, height: int | None, exif: dict | None) -> str | None:
+    """'landscape' | 'portrait' | 'square' as the photo is *displayed*.
+
+    Stored width/height are the pixels as written (RAW: the sensor), so a portrait shot is
+    usually stored landscape plus an EXIF Orientation of 6 or 8; values 5-8 swap the axes.
+    """
+    if not width or not height:
+        return None
+    try:
+        exif_orientation = int(((exif or {}).get("0th") or {}).get("Orientation") or 1)
+    except (TypeError, ValueError):
+        exif_orientation = 1
+    if exif_orientation in (5, 6, 7, 8):
+        width, height = height, width
+    if width == height:
+        return "square"
+    return "landscape" if width > height else "portrait"
+
+
 def promote_fields(exif: dict) -> dict:
     """Pull out the handful of commonly-queried fields as flat, typed values."""
     zeroth = exif.get("0th", {})

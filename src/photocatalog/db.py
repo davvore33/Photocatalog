@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS images (
     width                   INTEGER,
     height                  INTEGER,
     format                  TEXT,
+    orientation             TEXT,
     added_at                TEXT NOT NULL,
     updated_at              TEXT NOT NULL,
 
@@ -73,7 +74,33 @@ def connect(db_path: Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Bring catalogs created by older versions up to date (CREATE TABLE IF NOT EXISTS won't)."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(images)")}
+    if "orientation" not in columns:
+        try:
+            conn.execute("ALTER TABLE images ADD COLUMN orientation TEXT")
+        except sqlite3.OperationalError:
+            return  # another connection added it a moment ago, and will backfill it
+        _backfill_orientation(conn)
+
+
+def _backfill_orientation(conn: sqlite3.Connection) -> None:
+    """Derive it from data already stored (no file access: the photos may be on an unmounted disk)."""
+    from .exif_extract import display_orientation
+
+    updates = []
+    for row in conn.execute("SELECT id, width, height, exif_json FROM images").fetchall():
+        exif = json.loads(row["exif_json"]) if row["exif_json"] else None
+        value = display_orientation(row["width"], row["height"], exif)
+        if value is not None:
+            updates.append((value, row["id"]))
+    with conn:
+        conn.executemany("UPDATE images SET orientation = ? WHERE id = ?", updates)
 
 
 @contextmanager

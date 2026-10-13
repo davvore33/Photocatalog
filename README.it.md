@@ -71,6 +71,8 @@ Nell'header c'è un selettore **IT / EN** — imposta un cookie e ridisegna subi
 
 Il filtro tag è un multi-select (⌘/Ctrl+click per selezionarne più di uno) con toggle **AND / OR**: AND richiede tutti i tag selezionati sull'immagine, OR ne richiede almeno uno. I tag attivi compaiono anche come pillole rimuovibili. Aprire una foto e cliccare "Torna al catalogo" ora riporta esattamente alla vista filtrata/paginata di prima, invece di azzerarla.
 
+Un filtro **orientamento** (orizzontale / verticale / quadrata) usa la foto *come viene mostrata*: larghezza e altezza salvate sono i pixel grezzi (il sensore, per i RAW), quindi viene applicato il tag EXIF Orientation (una macchina tenuta in verticale salva pixel orizzontali). I cataloghi di versioni precedenti ricevono la nuova colonna al primo avvio, calcolata da dati già salvati, senza toccare i file.
+
 Il pulsante **⬇ Esporta CSV** scarica tutte le immagini che corrispondono ai *filtri correnti* (non solo la pagina visibile) in un CSV: nome file, percorso, dimensioni, formato, peso, camera/obiettivo/data/GPS dall'EXIF, colore dominante, tag, e l'EXIF grezzo completo in JSON.
 
 ### Log e telemetria sui tempi

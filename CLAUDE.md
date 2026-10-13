@@ -30,6 +30,8 @@ Single package `src/photocatalog/` with a CLI (`cli.py`, argparse subcommands) a
 - RAW files (ARW/CR2/CR3/NEF/RAF) are never demosaiced: `raw_extract.py` pulls the embedded JPEG preview, and EXIF, color, thumbnail and vision input are all derived from it (true sensor size is still stored as width/height).
 
 ### Database (`db.py`)
+`images.orientation` (`landscape`/`portrait`/`square`) is the *displayed* orientation: stored `width`/`height` are raw pixels (RAW: sensor size, so almost everything looked landscape) and `exif_extract.display_orientation` applies the EXIF Orientation tag (5-8 swap axes). `connect()` runs `_migrate` for catalogs created before a column existed (ALTER + backfill from stored data); follow that pattern for new columns.
+
 EXIF passes through `exif_extract.slim_exif` before storage: `MakerNote` (opaque vendor binary, once ~84% of a 625 MB catalog) is dropped and XMP is stored as unpadded text. Catalogs written before that are cleaned with `photocatalog compact` (rewrite + `VACUUM`). The photos carry no usable unique ID in EXIF (no `ImageUniqueID`, serials or sub-seconds), so identity is the SHA-256 content hash.
 
 `connect()` runs the `SCHEMA` script on every open (`CREATE TABLE IF NOT EXISTS`) — there is no migration system, so adding a column to an existing table needs explicit handling. Tables: `images` (with promoted EXIF columns plus raw `exif_json`), `tags`, `image_tags` (cascade deletes, `foreign_keys` is ON), `tagging_events`. Row access is via `sqlite3.Row`.

@@ -377,3 +377,34 @@ def test_scan_page_escapes_untrusted_values(client):
     assert "escapeHtml(status.folder)" in html
     assert "escapeHtml(status.error)" in html
     assert 'const browsePath = "/' in html  # JSON string literal, not HTML-escaped text
+
+
+# --- orientation filter -----------------------------------------------------
+
+
+@pytest.fixture
+def oriented(tmp_path: Path):
+    client, ids = _make_client(
+        tmp_path,
+        [{"orientation": "landscape"}, {"orientation": "portrait"}, {"orientation": "portrait"}, {"orientation": None}],
+    )
+    return client, ids
+
+
+def test_orientation_filter(oriented):
+    client, (wide, tall1, tall2, unknown) = oriented
+    assert _shown(client.get("/?orientation=portrait"), [wide, tall1, tall2, unknown]) == [tall1, tall2]
+    assert _shown(client.get("/?orientation=landscape"), [wide, tall1, tall2, unknown]) == [wide]
+
+
+def test_unknown_orientation_value_is_ignored(oriented):
+    client, ids = oriented
+    assert _shown(client.get("/?orientation=diagonal"), ids) == ids
+
+
+def test_orientation_is_exported_and_kept_in_the_export_link(oriented):
+    client, _ = oriented
+    html = client.get("/?orientation=portrait").get_data(as_text=True)
+    assert "orientation=portrait" in html.split("export.csv", 1)[1].split('"', 1)[0]
+    rows = _read_csv_rows(client.get("/export.csv?orientation=portrait"))
+    assert [r["orientation"] for r in rows] == ["portrait", "portrait"]
