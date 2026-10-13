@@ -57,7 +57,7 @@ cat > "$APP/Contents/MacOS/Photocatalog" <<LAUNCHER
 # generator instead if PROJECT_DIR or the port needs to change.
 PROJECT_DIR="$PROJECT_DIR"
 HOST="127.0.0.1"
-PORT="5000"
+PORT="8765"
 URL="http://\$HOST:\$PORT/"
 LOG="/tmp/photocatalog-app.log"
 

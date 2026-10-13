@@ -1,8 +1,11 @@
 import argparse
 import logging
+import socket
 import sys
+import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import config, db, exif_extract, logging_setup, scanner, tags, vision
 
@@ -64,11 +67,67 @@ def cmd_scan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _port_in_use(host: str, port: int) -> str | None:
+    """The address on which something already answers at `port`, if any.
+
+    Binding is not a reliable test: a server on 127.0.0.1 can bind next to another program
+    listening on all interfaces (macOS AirPlay on 5000), yet `localhost` may then resolve to
+    that other program.
+    """
+    addresses = [host]
+    if host in ("127.0.0.1", "localhost"):
+        addresses.append("::1")  # what "localhost" often resolves to
+    for address in addresses:
+        try:
+            with socket.create_connection((address, port), timeout=0.5):
+                return address
+        except OSError:
+            continue
+    return None
+
+
+def _announce_when_listening(url: str, started: float) -> None:
+    for _ in range(300):
+        try:
+            with socket.create_connection((urlsplit(url).hostname, urlsplit(url).port), timeout=0.2):
+                break
+        except OSError:
+            time.sleep(0.1)
+    else:
+        return
+    logger.info("READY after %.1fs: open %s", time.monotonic() - started, url)
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .viewer.app import create_app
 
+    started = time.monotonic()
     db_path = Path(args.db).expanduser()
+    url = f"http://{args.host}:{args.port}/"
+
+    busy = _port_in_use(args.host, args.port)
+    if busy is not None:
+        print(
+            f"error: port {args.port} is already in use (answers on {busy}). Is another "
+            f"`photocatalog serve` still running? On macOS, port 5000 belongs to the AirPlay "
+            f"Receiver. Pick another with --port.",
+            file=sys.stderr,
+        )
+        return 1
+
+    logger.info("opening catalog %s", db_path)
+    with db.open_db(db_path) as conn:  # applies pending migrations/indexes now, not on the first page load
+        images = conn.execute("SELECT COUNT(*) FROM images").fetchone()[0]
+        tag_count = conn.execute("SELECT COUNT(*) FROM tags").fetchone()[0]
+    logger.info(
+        "catalog ready in %.1fs: %d images, %d tags (%.0f MB)",
+        time.monotonic() - started, images, tag_count, db_path.stat().st_size / 1e6,
+    )
+
     app = create_app(db_path)
+    logger.info("starting web server on %s (Ctrl+C to stop)", url)
+    if not args.debug:  # the debug reloader runs this twice; skip the readiness probe there
+        threading.Thread(target=_announce_when_listening, args=(url, started), daemon=True).start()
     app.run(host=args.host, port=args.port, debug=args.debug)
     return 0
 
@@ -226,7 +285,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve_p = subparsers.add_parser("serve", help="Run the local catalog viewer")
     serve_p.add_argument("--db", default=str(config.DEFAULT_DB_PATH))
     serve_p.add_argument("--host", default="127.0.0.1")
-    serve_p.add_argument("--port", type=int, default=5000)
+    serve_p.add_argument("--port", type=int, default=config.DEFAULT_PORT)
     serve_p.add_argument("--debug", action="store_true")
     serve_p.set_defaults(func=cmd_serve)
 

@@ -1,6 +1,8 @@
+import logging
+
 import pytest
 
-from photocatalog import config
+from photocatalog import config, logging_setup
 
 
 @pytest.fixture(autouse=True)
@@ -10,3 +12,17 @@ def _isolate_data_dir(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(config, "THUMBNAILS_DIR", data_dir / "thumbnails")
     monkeypatch.setattr(config, "LOG_DIR", data_dir / "logs")
     monkeypatch.setattr(config, "LOG_FILE", data_dir / "logs" / "photocatalog.log")
+
+
+@pytest.fixture(autouse=True)
+def _restore_logging():
+    """cli.main() and create_app() install root log handlers (one bound to pytest's stderr
+    capture, closed after the test); undo that so tests can't break each other."""
+    root = logging.getLogger()
+    before, was_configured = list(root.handlers), logging_setup._configured
+    yield
+    for handler in list(root.handlers):
+        if handler not in before:
+            root.removeHandler(handler)
+            handler.close()
+    logging_setup._configured = was_configured

@@ -32,13 +32,15 @@ ollama pull qwen3-vl:8b       # modello vision di default
 
 ```bash
 photocatalog scan ~/Pictures/Vacanze     # scansiona una cartella e aggiorna il catalogo
-photocatalog serve                        # avvia il viewer su http://127.0.0.1:5000
+photocatalog serve                        # avvia il viewer su http://127.0.0.1:8765
 photocatalog stats                        # statistiche sul catalogo
 photocatalog prune                        # rimuove le voci di file non più esistenti
 photocatalog compact                      # toglie i blob EXIF inutili dalle voci vecchie e riduce il DB
 photocatalog tags consolidate [--apply]   # unisce varianti di plurale/sinonimi/grafia dei tag (di default simula soltanto)
 photocatalog tags merge a b --into c      # unisce tag specifici in uno solo
 ```
+
+`serve` stampa ogni passo (apertura del catalogo, avvio, poi `READY … open http://127.0.0.1:8765/`) e si rifiuta di partire, spiegando perché, se la porta è già occupata. La porta predefinita è 8765, non 5000: su macOS il ricevitore AirPlay usa la 5000 e risponde `403 Forbidden` su IPv6, quindi `http://localhost:5000` non funziona nemmeno con questo server attivo su `127.0.0.1`.
 
 Il catalogo (`~/.photocatalog/catalog.db`) e le thumbnail (`~/.photocatalog/thumbnails/`) vivono fuori dal repository. Lo scan è incrementale e ripartibile: ri-lanciare `scan` sulla stessa cartella salta i file invariati e riprende il tagging da dove interrotto. I file spostati o rinominati mantengono i tag (un disco rimontato con un altro nome, es. `Untitled 1`, viene riconosciuto da nome/dimensione/data senza rileggere ogni file), le copie identiche di un file vengono catalogate a parte (riusando i tag dell'originale senza ritaggarle) e un'immagine corrotta viene saltata con un avviso invece di interrompere lo scan. Se Ollama non è raggiungibile o il modello non è stato scaricato, il tagging si ferma subito e le immagini restano in attesa (*non* vengono segnate come errore). `scan --prune` rimuove solo le voci sotto la cartella scansionata; usa `photocatalog prune` per controllare tutto il catalogo.
 
@@ -55,7 +57,7 @@ scripts/build_macos_app.sh                 # installa Photocatalog.app in /Appli
 scripts/build_macos_app.sh "$HOME/Applications"   # oppure qualsiasi destinazione scrivibile
 ```
 
-L'app avvia `photocatalog serve` sul catalogo di default se non è già in esecuzione, poi apre `http://127.0.0.1:5000` nel browser predefinito. Non ha una finestra propria (`LSUIElement`), quindi si avvia e si toglie di mezzo.
+L'app avvia `photocatalog serve` sul catalogo di default se non è già in esecuzione, poi apre `http://127.0.0.1:8765` nel browser predefinito. Non ha una finestra propria (`LSUIElement`), quindi si avvia e si toglie di mezzo.
 
 ### Stato dello scan sempre visibile
 

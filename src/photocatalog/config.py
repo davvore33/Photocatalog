@@ -25,6 +25,10 @@ SUPPORTED_EXTENSIONS = {
     ".arw", ".cr2", ".cr3", ".nef", ".raf",
 }
 
+# Not 5000: macOS's AirPlay Receiver listens there and answers 403 on IPv6 (so
+# http://localhost:5000 fails even while our server is up on 127.0.0.1).
+DEFAULT_PORT = 8765
+
 DEFAULT_PAGE_SIZE = 60
 
 # How often a long-running scan stage logs its progress (also shown on the CLI's stderr).

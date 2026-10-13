@@ -32,13 +32,15 @@ ollama pull qwen3-vl:8b       # default vision model
 
 ```bash
 photocatalog scan ~/Pictures/Vacation     # scan a folder and update the catalog
-photocatalog serve                         # start the viewer at http://127.0.0.1:5000
+photocatalog serve                         # start the viewer at http://127.0.0.1:8765
 photocatalog stats                         # catalog statistics
 photocatalog prune                         # remove entries for files that no longer exist
 photocatalog compact                       # strip unused EXIF blobs from older entries and shrink the DB
 photocatalog tags consolidate [--apply]    # merge plural/synonym/spelling variants of tags (dry run by default)
 photocatalog tags merge a b --into c       # fold specific tags into one
 ```
+
+`serve` logs each step (opening the catalog, starting, then `READY … open http://127.0.0.1:8765/`) and refuses to start, with an explanation, if its port is already taken. The default port is 8765, not 5000: on macOS the AirPlay Receiver owns 5000 and answers `403 Forbidden` on IPv6, so `http://localhost:5000` fails even while this server runs on `127.0.0.1`.
 
 The catalog (`~/.photocatalog/catalog.db`) and thumbnails (`~/.photocatalog/thumbnails/`) live outside the repository. Scanning is incremental and resumable: re-running `scan` on the same folder skips unchanged files and resumes tagging where it left off. Moved or renamed files keep their tags (a disk remounted under another name, e.g. `Untitled 1`, is recognized by name/size/date without re-reading every file), identical copies of a file are cataloged separately (reusing the original's tags instead of re-tagging), and a corrupt image is skipped with a warning instead of aborting the scan. If Ollama is unreachable or the model isn't pulled, tagging stops right away and the remaining images stay pending (they are *not* marked as errors). `scan --prune` only removes entries under the scanned folder; use `photocatalog prune` to check the whole catalog.
 
@@ -55,7 +57,7 @@ scripts/build_macos_app.sh                 # installs Photocatalog.app to /Appli
 scripts/build_macos_app.sh "$HOME/Applications"   # or any writable destination
 ```
 
-The app starts `photocatalog serve` on the default catalog if it isn't already running, then opens `http://127.0.0.1:5000` in your default browser. It has no window of its own (`LSUIElement`), so it just launches and gets out of the way.
+The app starts `photocatalog serve` on the default catalog if it isn't already running, then opens `http://127.0.0.1:8765` in your default browser. It has no window of its own (`LSUIElement`), so it just launches and gets out of the way.
 
 ### Always-visible scan status
 
