@@ -194,8 +194,9 @@ def cmd_prune(args: argparse.Namespace) -> int:
                 print("Aborted.")
                 return 0
 
+        backup = _backup_catalog(conn, db_path)  # a file that is only on an unplugged disk looks "missing"
         removed = scanner.prune(conn)
-        print(f"Removed {len(removed)} entries.")
+        print(f"Removed {len(removed)} entries. Backup: {backup}")
     return 0
 
 
@@ -206,6 +207,8 @@ def cmd_compact(args: argparse.Namespace) -> int:
         return 1
     before = db_path.stat().st_size
     with db.open_db(db_path) as conn:
+        backup = _backup_catalog(conn, db_path)  # slimming drops stored EXIF for good
+        print(f"Backup: {backup}")
         slimmed = db.slim_stored_exif(conn, exif_extract.slim_exif)
         print(f"Slimmed EXIF of {slimmed} images, reclaiming disk space ...")
         conn.execute("VACUUM")

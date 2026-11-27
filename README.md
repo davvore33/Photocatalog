@@ -34,8 +34,8 @@ ollama pull qwen3-vl:8b       # default vision model
 photocatalog scan ~/Pictures/Vacation     # scan a folder and update the catalog
 photocatalog serve                         # start the viewer at http://127.0.0.1:8765
 photocatalog stats                         # catalog statistics
-photocatalog prune                         # remove entries for files that no longer exist
-photocatalog compact                       # strip unused EXIF blobs from older entries and shrink the DB
+photocatalog prune                         # remove entries for files that no longer exist (backs up first)
+photocatalog compact                       # strip unused EXIF blobs from older entries and shrink the DB (backs up first)
 photocatalog tags consolidate [--apply]    # merge plural/synonym/spelling variants of tags (dry run by default)
 photocatalog tags merge a b --into c       # fold specific tags into one
 ```
