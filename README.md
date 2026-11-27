@@ -85,6 +85,12 @@ An **orientation** filter (landscape / portrait / square) uses the photo as *dis
 
 The **⬇ Export CSV** button downloads every image matching the *current filters* (not just the visible page) as a CSV: filename, path, dimensions, format, size, camera/lens/date/GPS from EXIF, dominant color, tags, and the full raw EXIF JSON.
 
+### Browsing by folders
+
+The **Folders** page (`/folders`, linked in the header and from the grid's "Browse by folders") shows the catalog as folders by time: years, then months, then days, each a card with a cover photo and its count, and a breadcrumb (`Folders › 2024 › March 2024`) to climb back. A day opens the usual grid filtered on that day; every level also has "View all as grid". The same filter bar sits on top, so camera, orientation, color, tags and search narrow which folders exist and their counts. This turns a filtered grid of hundreds of pages into a few dozen folders.
+
+Photos whose EXIF has no usable date are not lost: they sit in a **No date** folder at the top level, which opens the grid with a removable "No date" filter (`?nodate=1`, also honored by the CSV export). The grouping is by time only for now; the page is built so other groupings (e.g. by tag clusters) can be added next to it.
+
 ### Logging and timing telemetry
 
 While `photocatalog scan` runs, progress is printed to the terminal: a count of files found, then an update every 5 seconds during the folder walk (`1200/9000 files (…)`), and one line per tagged image with its position and a time estimate (`[12/340] tagged IMG_0012.jpg in 16.2s (ETA 1h25m, …)`).

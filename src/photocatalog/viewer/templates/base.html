@@ -9,6 +9,7 @@
 <body>
   <header class="site-header">
     <a class="logo" href="{{ url_for('index') }}">📷 Photocatalog</a>
+    <a class="nav-link" href="{{ url_for('folders') }}">{{ t('nav.folders') }}</a>
     <a class="nav-link" href="{{ url_for('scan_page') }}">{{ t('nav.scan') }}</a>
     <div class="header-right">
       <a class="scan-status-badge" id="global-scan-badge" href="{{ url_for('scan_page') }}" hidden>

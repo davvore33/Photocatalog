@@ -2,6 +2,7 @@ import csv
 import io
 import json
 import logging
+import re
 import sqlite3
 import subprocess
 import sys
@@ -54,6 +55,34 @@ def _date_clause(value: str, op: str) -> tuple[str, str]:
     )
 
 
+# A photo "has a date" when the EXIF timestamp starts with a well-formed YYYY:MM:DD (or
+# YYYY-MM-DD). The folders view buckets the photos that do, and the "no date" folder / filter
+# takes exactly the others, so every photo lands in one place and none is counted twice.
+_DATE_OK = (
+    "COALESCE(LENGTH(images.exif_datetime_original) >= 10 AND "
+    "REPLACE(SUBSTR(images.exif_datetime_original, 1, 10), '-', ':') "
+    "GLOB '[0-9][0-9][0-9][0-9]:[0-1][0-9]:[0-3][0-9]', 0)"
+)
+
+_FOLDER_PREFIX_RE = re.compile(r"^\d{4}(-\d{2})?$")
+
+
+def _folder_prefix(value: str) -> str:
+    """The folder being opened: '' (top level), 'YYYY' or 'YYYY-MM'. Anything else is the top level."""
+    value = value.strip()
+    return value if _FOLDER_PREFIX_RE.match(value) else ""
+
+
+def _month_name(tr, month: int, capitalize: bool = True) -> str:
+    """Month name in the interface language. Names are stored as they read mid-sentence
+    ('marzo', 'March'); folder titles capitalize the first letter. Out-of-range months come
+    from bad EXIF and fall back to the number."""
+    if not 1 <= month <= 12:
+        return str(month)
+    name = tr(f"month.{month}")
+    return name[:1].upper() + name[1:] if capitalize else name
+
+
 def _csv_safe(value):
     """Defuse spreadsheet formula injection: tags and EXIF text come from files/models we don't control."""
     if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
@@ -93,6 +122,7 @@ def _parse_filters(args) -> tuple[str, list, dict]:
     search = args.get("q", "").strip()
     date_from = args.get("from", "").strip()
     date_to = args.get("to", "").strip()
+    nodate = args.get("nodate", "").strip() == "1"
 
     clauses = ["1=1"]
     params: list = []
@@ -143,6 +173,9 @@ def _parse_filters(args) -> tuple[str, list, dict]:
         clauses.append(clause)
         params.append(value)
 
+    if nodate:
+        clauses.append(f"NOT {_DATE_OK}")
+
     filters = {
         "tags": tags_selected,
         "tag_mode": tag_mode,
@@ -152,8 +185,31 @@ def _parse_filters(args) -> tuple[str, list, dict]:
         "q": search,
         "from": date_from,
         "to": date_to,
+        # A string, not a bool: filters go straight into url_for(), and "False" would read as set.
+        "nodate": "1" if nodate else "",
     }
     return " AND ".join(clauses), params, filters
+
+
+def _filter_options(conn: sqlite3.Connection) -> dict:
+    """What the filter bar offers (cameras, colors, tags), shared by the grid and the folders."""
+    return {
+        "cameras": [
+            r["exif_camera_model"]
+            for r in conn.execute(
+                "SELECT DISTINCT exif_camera_model FROM images "
+                "WHERE exif_camera_model IS NOT NULL ORDER BY 1"
+            )
+        ],
+        "colors": [
+            r["dominant_color_name"]
+            for r in conn.execute(
+                "SELECT DISTINCT dominant_color_name FROM images "
+                "WHERE dominant_color_name IS NOT NULL ORDER BY 1"
+            )
+        ],
+        "all_tags": [r["name"] for r in conn.execute("SELECT name FROM tags ORDER BY name")],
+    }
 
 
 def _list_subdirs(path: Path) -> tuple[list[Path], str | None]:
@@ -240,22 +296,6 @@ def create_app(db_path: Path) -> Flask:
         )
         rows = conn.execute(list_sql, [*params, page_size, offset]).fetchall()
 
-        cameras = [
-            r["exif_camera_model"]
-            for r in conn.execute(
-                "SELECT DISTINCT exif_camera_model FROM images "
-                "WHERE exif_camera_model IS NOT NULL ORDER BY 1"
-            )
-        ]
-        colors = [
-            r["dominant_color_name"]
-            for r in conn.execute(
-                "SELECT DISTINCT dominant_color_name FROM images "
-                "WHERE dominant_color_name IS NOT NULL ORDER BY 1"
-            )
-        ]
-        all_tags = [r["name"] for r in conn.execute("SELECT name FROM tags ORDER BY name")]
-
         total_pages = max(1, (total + page_size - 1) // page_size)
 
         return render_template(
@@ -265,10 +305,107 @@ def create_app(db_path: Path) -> Flask:
             page=page,
             total_pages=total_pages,
             filters=filters,
-            cameras=cameras,
-            colors=colors,
-            all_tags=all_tags,
             back_qs=request.query_string.decode(),
+            **_filter_options(conn),
+        )
+
+    @app.route("/folders")
+    def folders():
+        """The catalog as folders by time: years, then months, then days (a day opens the
+        grid). The grid's filters still apply, so which folders exist and their counts follow
+        them. Photos without a usable date sit in a "no date" folder at the top level."""
+        conn = get_conn()
+        lang = current_lang()
+
+        def tr(key: str, **kw) -> str:
+            return i18n.translate(lang, key, **kw)
+
+        def count_label(n: int) -> str:
+            return tr("folders.count_one" if n == 1 else "folders.count_many", n=n)
+
+        # "nodate" is a grid filter; here the undated photos are a folder of their own.
+        args = MultiDict((k, v) for k, v in request.args.items(multi=True) if k != "nodate")
+        where, params, filters = _parse_filters(args)
+        # The filters worth carrying in links: no empty ones, and tag_mode only matters with tags.
+        base = {
+            k: v
+            for k, v in filters.items()
+            if v not in ("", []) and k != "nodate" and not (k == "tag_mode" and not filters["tags"])
+        }
+        at = _folder_prefix(request.args.get("at", ""))
+        child_len = {0: 4, 4: 7, 7: 10}[len(at)]
+
+        parent_sql, parent_params = "", []
+        if at:
+            parent_sql = (
+                f" AND REPLACE(SUBSTR(images.exif_datetime_original, 1, {len(at)}), '-', ':') = ?"
+            )
+            parent_params = [at.replace("-", ":")]
+        rows = conn.execute(
+            f"SELECT REPLACE(SUBSTR(images.exif_datetime_original, 1, {child_len}), ':', '-') AS bucket, "
+            "COUNT(*) AS n, MIN(images.id) AS cover "
+            f"FROM images WHERE {where} AND {_DATE_OK}{parent_sql} "
+            "GROUP BY bucket ORDER BY bucket DESC",
+            [*params, *parent_params],
+        ).fetchall()
+
+        entries = []
+        for row in rows:
+            bucket = row["bucket"]
+            if child_len == 4:
+                label = bucket
+                href = url_for("folders", **{**base, "at": bucket})
+            elif child_len == 7:
+                label = _month_name(tr, int(bucket[5:7]))
+                href = url_for("folders", **{**base, "at": bucket})
+            else:
+                label = tr(
+                    "folders.day_label",
+                    d=int(bucket[8:10]),
+                    month=_month_name(tr, int(bucket[5:7]), capitalize=False),
+                    y=bucket[:4],
+                )
+                href = url_for("index", **{**base, "from": bucket, "to": bucket})
+            entries.append(
+                {"label": label, "count": count_label(row["n"]), "cover": row["cover"], "href": href}
+            )
+
+        undated, total = None, sum(row["n"] for row in rows)
+        if not at:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n, MIN(images.id) AS cover "
+                f"FROM images WHERE {where} AND NOT {_DATE_OK}",
+                params,
+            ).fetchone()
+            if row["n"]:
+                total += row["n"]
+                undated = {
+                    "label": tr("folders.undated"),
+                    "count": count_label(row["n"]),
+                    "cover": row["cover"],
+                    "href": url_for("index", **{**base, "nodate": "1"}),
+                }
+
+        crumbs = [(tr("folders.root"), url_for("folders", **base) if at else None)]
+        if at:
+            year = at[:4]
+            if len(at) == 7:
+                crumbs.append((year, url_for("folders", **{**base, "at": year})))
+                crumbs.append((f"{_month_name(tr, int(at[5:7]))} {year}", None))
+            else:
+                crumbs.append((year, None))
+        all_href = url_for("index", **({**base, "from": at, "to": at} if at else base))
+
+        return render_template(
+            "folders.html",
+            folders=entries,
+            undated=undated,
+            crumbs=crumbs,
+            at=at,
+            all_href=all_href,
+            total=total,
+            filters=filters,
+            **_filter_options(conn),
         )
 
     @app.route("/api/day-counts")

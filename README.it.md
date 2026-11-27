@@ -85,6 +85,12 @@ Un filtro **orientamento** (orizzontale / verticale / quadrata) usa la foto *com
 
 Il pulsante **⬇ Esporta CSV** scarica tutte le immagini che corrispondono ai *filtri correnti* (non solo la pagina visibile) in un CSV: nome file, percorso, dimensioni, formato, peso, camera/obiettivo/data/GPS dall'EXIF, colore dominante, tag, e l'EXIF grezzo completo in JSON.
 
+### Sfogliare per cartelle
+
+La pagina **Cartelle** (`/folders`, nel menu in alto e dal link "Sfoglia per cartelle" della griglia) mostra il catalogo come cartelle per tempo: anni, poi mesi, poi giorni, ognuna una scheda con una foto di copertina e il conteggio, più un percorso (`Cartelle › 2024 › Marzo 2024`) per risalire. Un giorno apre la solita griglia filtrata su quel giorno; ogni livello ha anche "Vedi tutte come griglia". La stessa barra dei filtri è in cima, quindi camera, orientamento, colore, tag e ricerca restringono quali cartelle esistono e i loro conteggi. Una griglia filtrata di centinaia di pagine diventa poche decine di cartelle.
+
+Le foto il cui EXIF non ha una data utilizzabile non si perdono: stanno in una cartella **Senza data** al livello più alto, che apre la griglia con un filtro "Senza data" rimovibile (`?nodate=1`, rispettato anche dall'export CSV). Per ora il raggruppamento è solo per tempo; la pagina è fatta in modo che altri raggruppamenti (per esempio per gruppi di tag) si possano aggiungere accanto.
+
 ### Log e telemetria sui tempi
 
 Mentre `photocatalog scan` gira, l'avanzamento viene stampato nel terminale: quanti file sono stati trovati, poi un aggiornamento ogni 5 secondi durante la scansione della cartella (`1200/9000 files (…)`) e una riga per ogni immagine taggata con la sua posizione e il tempo stimato (`[12/340] tagged IMG_0012.jpg in 16.2s (ETA 1h25m, …)`).
