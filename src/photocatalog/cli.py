@@ -98,8 +98,27 @@ def _announce_when_listening(url: str, started: float) -> None:
     logger.info("READY after %.1fs: open %s", time.monotonic() - started, url)
 
 
+def _is_loopback(host: str) -> bool:
+    """True for 127.0.0.0/8, ::1 and the name `localhost`; False for anything reachable from the network."""
+    import ipaddress
+
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host.lower() == "localhost"  # any other name could resolve to a LAN address
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .viewer.app import create_app
+
+    if not _is_loopback(args.host):
+        # The viewer has no login and exposes every photo path and an endpoint that opens files.
+        print(
+            f"error: refusing to listen on {args.host!r}: the viewer has no authentication, so it "
+            f"only runs on this computer (127.0.0.1, ::1 or localhost).",
+            file=sys.stderr,
+        )
+        return 2
 
     started = time.monotonic()
     db_path = Path(args.db).expanduser()
