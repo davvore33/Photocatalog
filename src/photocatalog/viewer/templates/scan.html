@@ -138,8 +138,8 @@ async function poll() {
 const scanForm = document.querySelector('.scan-form');
 scanForm.addEventListener('submit', (event) => {
   const browsePath = {{ browse_path | string | tojson }};
-  const segments = browsePath.split('/').filter(Boolean);
-  const risky = segments.length <= 1; // e.g. "/", "/Users", "/System", "/Volumes"
+  const segments = browsePath.split(/[\\/]/).filter((s) => s && !/^[A-Za-z]:$/.test(s)); // either separator, no drive letter
+  const risky = segments.length <= 1; // e.g. "/", "/Users", "/Volumes", "C:\\", "C:\\Users"
   if (risky && !confirm(T.confirm_risky.replace('{path}', browsePath))) {
     event.preventDefault();
   }

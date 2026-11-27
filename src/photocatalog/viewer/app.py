@@ -535,6 +535,7 @@ def create_app(db_path: Path) -> Flask:
         return render_template(
             "detail.html",
             image=row,
+            filename=Path(row["path"]).name,  # a Windows path has backslashes
             tags=tags,
             exif=exif,
             palette=palette,
