@@ -16,6 +16,7 @@
 <p class="result-count">
   {{ t('index.result_count', n=total) }}
   · <a class="folders-link" href="{{ all_href }}">{{ t('folders.show_all') }}</a>
+  {% if guessed %}· <a class="folders-link" href="{{ guessed.href }}">{{ t('folders.guessed_link', n=guessed.n) }}</a>{% endif %}
 </p>
 
 <div class="folder-grid">

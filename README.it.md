@@ -91,6 +91,16 @@ La pagina **Cartelle** (`/folders`, nel menu in alto e dal link "Sfoglia per car
 
 Le foto il cui EXIF non ha una data utilizzabile non si perdono: stanno in una cartella **Senza data** al livello più alto, che apre la griglia con un filtro "Senza data" rimovibile (`?nodate=1`, rispettato anche dall'export CSV). Per ora il raggruppamento è solo per tempo; la pagina è fatta in modo che altri raggruppamenti (per esempio per gruppi di tag) si possano aggiungere accanto.
 
+### Dedurre la data delle foto che non ne hanno
+
+Alcuni file non hanno nessuna data: un'esportazione o un'app di messaggistica ha tolto l'EXIF (in un catalogo reale, circa il 19% delle foto). La data di modifica non aiuta: una copia o una sincronizzazione la imposta al giorno della copia (lì, circa 9000 file condividevano tre soli giorni), quindi non viene mai usata di proposito. `photocatalog dates infer` cerca invece indizi e stampa quante foto data ogni fonte (prova a secco, a meno di `--apply`, che prima fa il backup del catalogo):
+
+- **filename**: il nome contiene una data valida (`2020-06-18_20-05-09.jpg`, `IMG_20201105_205700.jpg`). `GGMMAAAA` non viene letto, perché non si distingue da `MMGGAAAA`.
+- **twin**: un'altra foto del catalogo ha lo stesso nome e la stessa forma (senza badare alla rotazione), scattata con la stessa camera. "Stessa camera" è il modello su cui concorda la maggior parte delle foto datate sotto la cartella più vicina, perché i contatori delle macchine ripartono (`_DSC0560` esiste una volta ogni 10000 scatti) e due corpi macchina possono avere lo stesso prefisso. Il comando stampa anche quanto spesso questa regola indovina, provata sulle foto di cui la data è nota.
+- **original**: con `--originals CARTELLA...`, gli originali con quel nome in cartelle che *non* sono nel catalogo (per esempio i RAW da cui è stata fatta un'esportazione senza metadati). Si leggono solo i file il cui nome corrisponde a una foto senza data, e solo per data e modello di camera; nel catalogo non viene aggiunto niente.
+
+Una deduzione non sostituisce mai l'EXIF: va in `date_inferred` con `date_source` che dice come è stata trovata, e se due fonti discordano vince la più affidabile. Il viewer mette queste foto sotto la data dedotta (cartelle, filtri da/a, calendario), la pagina della foto dice che la data è dedotta e da dove, un filtro **data dedotta** (`?inferred=1`, proposto dalla pagina Cartelle con il suo conteggio) elenca solo quelle, e l'export CSV ha entrambe le colonne. Le foto senza né data né deduzione restano nella cartella **Senza data**. `photocatalog dates clear [--source S]` dimentica le deduzioni; le date vere non vengono mai toccate, e rileggere un file modificato scarta la deduzione fatta per quello vecchio.
+
 ### Log e telemetria sui tempi
 
 Mentre `photocatalog scan` gira, l'avanzamento viene stampato nel terminale: quanti file sono stati trovati, poi un aggiornamento ogni 5 secondi durante la scansione della cartella (`1200/9000 files (…)`) e una riga per ogni immagine taggata con la sua posizione e il tempo stimato (`[12/340] tagged IMG_0012.jpg in 16.2s (ETA 1h25m, …)`).

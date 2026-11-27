@@ -20,6 +20,10 @@
     <p class="path">{{ image.path }}</p>
     <p>{{ image.width }} &times; {{ image.height }}{% if image.orientation %} ({{ t('orientation.' + image.orientation) }}){% endif %} &middot; {{ image.format }} &middot; {{ (image.file_size / 1024) | round(1) }} KB</p>
 
+    {% if image.date_inferred and image.date_source %}
+      <p class="guessed-date">{{ t('detail.date_guessed', day=image.date_inferred.replace(':', '-'), how=t('dates.source_' + image.date_source)) }}</p>
+    {% endif %}
+
     <h2>{{ t('detail.tags_heading') }}</h2>
     {% if tags %}
       <div class="tags">

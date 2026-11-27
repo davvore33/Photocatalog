@@ -33,6 +33,8 @@ EXPORT_COLUMNS = [
     "camera_model",
     "lens_model",
     "datetime_original",
+    "date_inferred",
+    "date_source",
     "gps_lat",
     "gps_lon",
     "dominant_color_name",
@@ -44,25 +46,34 @@ EXPORT_COLUMNS = [
 ]
 
 
+# A photo has a real date when the EXIF timestamp starts with a well-formed YYYY:MM:DD (or
+# YYYY-MM-DD). It is filed under that date, else under the guess in date_inferred (see dates.py),
+# else it has none. The date filters, the calendar and the folders all go through _DATE_EXPR, and
+# the "no date" folder / filter takes exactly what has neither, so every photo lands in one place
+# and none is counted twice.
+_EXIF_DATE_OK = (
+    "COALESCE(LENGTH(images.exif_datetime_original) >= 10 AND "
+    "REPLACE(SUBSTR(images.exif_datetime_original, 1, 10), '-', ':') "
+    "GLOB '[0-9][0-9][0-9][0-9]:[0-1][0-9]:[0-3][0-9]', 0)"
+)
+_DATE_EXPR = (
+    f"(CASE WHEN {_EXIF_DATE_OK} THEN images.exif_datetime_original ELSE images.date_inferred END)"
+)
+_DATE_OK = f"({_DATE_EXPR} IS NOT NULL)"
+# A guess is only ever used where the file has no real date.
+_GUESSED = f"(images.date_inferred IS NOT NULL AND NOT {_EXIF_DATE_OK})"
+
+
 def _date_clause(value: str, op: str) -> tuple[str, str]:
     """Compare a user-typed date (YYYY-MM-DD, or a shorter prefix like YYYY-MM) with the
     EXIF timestamp, which is stored as 'YYYY:MM:DD HH:MM:SS'. Both sides are cut to the
     same length, so the bound is inclusive of the whole day/month/year."""
     prefix = value.replace("-", ":")
     return (
-        f"REPLACE(SUBSTR(images.exif_datetime_original, 1, {len(prefix)}), '-', ':') {op} ?",
+        f"REPLACE(SUBSTR({_DATE_EXPR}, 1, {len(prefix)}), '-', ':') {op} ?",
         prefix,
     )
 
-
-# A photo "has a date" when the EXIF timestamp starts with a well-formed YYYY:MM:DD (or
-# YYYY-MM-DD). The folders view buckets the photos that do, and the "no date" folder / filter
-# takes exactly the others, so every photo lands in one place and none is counted twice.
-_DATE_OK = (
-    "COALESCE(LENGTH(images.exif_datetime_original) >= 10 AND "
-    "REPLACE(SUBSTR(images.exif_datetime_original, 1, 10), '-', ':') "
-    "GLOB '[0-9][0-9][0-9][0-9]:[0-1][0-9]:[0-3][0-9]', 0)"
-)
 
 _FOLDER_PREFIX_RE = re.compile(r"^\d{4}(-\d{2})?$")
 
@@ -123,6 +134,7 @@ def _parse_filters(args) -> tuple[str, list, dict]:
     date_from = args.get("from", "").strip()
     date_to = args.get("to", "").strip()
     nodate = args.get("nodate", "").strip() == "1"
+    inferred = args.get("inferred", "").strip() == "1"
 
     clauses = ["1=1"]
     params: list = []
@@ -175,6 +187,8 @@ def _parse_filters(args) -> tuple[str, list, dict]:
 
     if nodate:
         clauses.append(f"NOT {_DATE_OK}")
+    if inferred:
+        clauses.append(_GUESSED)
 
     filters = {
         "tags": tags_selected,
@@ -187,6 +201,7 @@ def _parse_filters(args) -> tuple[str, list, dict]:
         "to": date_to,
         # A string, not a bool: filters go straight into url_for(), and "False" would read as set.
         "nodate": "1" if nodate else "",
+        "inferred": "1" if inferred else "",
     }
     return " AND ".join(clauses), params, filters
 
@@ -338,11 +353,11 @@ def create_app(db_path: Path) -> Flask:
         parent_sql, parent_params = "", []
         if at:
             parent_sql = (
-                f" AND REPLACE(SUBSTR(images.exif_datetime_original, 1, {len(at)}), '-', ':') = ?"
+                f" AND REPLACE(SUBSTR({_DATE_EXPR}, 1, {len(at)}), '-', ':') = ?"
             )
             parent_params = [at.replace("-", ":")]
         rows = conn.execute(
-            f"SELECT REPLACE(SUBSTR(images.exif_datetime_original, 1, {child_len}), ':', '-') AS bucket, "
+            f"SELECT REPLACE(SUBSTR({_DATE_EXPR}, 1, {child_len}), ':', '-') AS bucket, "
             "COUNT(*) AS n, MIN(images.id) AS cover "
             f"FROM images WHERE {where} AND {_DATE_OK}{parent_sql} "
             "GROUP BY bucket ORDER BY bucket DESC",
@@ -386,6 +401,18 @@ def create_app(db_path: Path) -> Flask:
                     "href": url_for("index", **{**base, "nodate": "1"}),
                 }
 
+        # How many photos in view are filed under a guessed date, with a way to list just those
+        # (not offered when the list is already limited to them).
+        guessed = None
+        if not filters["inferred"]:
+            n = conn.execute(
+                f"SELECT COUNT(*) AS n FROM images WHERE {where} AND {_GUESSED}{parent_sql}",
+                [*params, *parent_params],
+            ).fetchone()["n"]
+            if n:
+                scope = {"from": at, "to": at} if at else {}
+                guessed = {"n": n, "href": url_for("index", **{**base, **scope, "inferred": "1"})}
+
         crumbs = [(tr("folders.root"), url_for("folders", **base) if at else None)]
         if at:
             year = at[:4]
@@ -400,6 +427,7 @@ def create_app(db_path: Path) -> Flask:
             "folders.html",
             folders=entries,
             undated=undated,
+            guessed=guessed,
             crumbs=crumbs,
             at=at,
             all_href=all_href,
@@ -415,8 +443,8 @@ def create_app(db_path: Path) -> Flask:
         args = MultiDict((k, v) for k, v in request.args.items(multi=True) if k not in ("from", "to"))
         where, params, _filters = _parse_filters(args)
         rows = conn.execute(
-            "SELECT REPLACE(SUBSTR(exif_datetime_original, 1, 10), ':', '-') AS day, COUNT(*) AS n "
-            f"FROM images WHERE {where} AND exif_datetime_original IS NOT NULL "
+            f"SELECT REPLACE(SUBSTR({_DATE_EXPR}, 1, 10), ':', '-') AS day, COUNT(*) AS n "
+            f"FROM images WHERE {where} AND {_DATE_OK} "
             "GROUP BY day HAVING LENGTH(day) = 10",
             params,
         ).fetchall()
@@ -430,7 +458,7 @@ def create_app(db_path: Path) -> Flask:
         # exported columns are read: exif_json alone averages tens of KB per image.
         list_sql = (
             "SELECT path, width, height, orientation, format, file_size, exif_camera_make, "
-            "exif_camera_model, exif_lens_model, exif_datetime_original, exif_gps_lat, "
+            "exif_camera_model, exif_lens_model, exif_datetime_original, date_inferred, date_source, exif_gps_lat, "
             "exif_gps_lon, dominant_color_name, dominant_color_hex, tags_status, "
             "added_at, exif_json, "
             "(SELECT GROUP_CONCAT(name, '; ') FROM (SELECT t.name AS name FROM tags t "
@@ -471,6 +499,8 @@ def create_app(db_path: Path) -> Flask:
                             row["exif_camera_model"],
                             row["exif_lens_model"],
                             row["exif_datetime_original"],
+                            row["date_inferred"],
+                            row["date_source"],
                             row["exif_gps_lat"],
                             row["exif_gps_lon"],
                             row["dominant_color_name"],

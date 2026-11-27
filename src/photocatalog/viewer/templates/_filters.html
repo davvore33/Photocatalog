@@ -7,6 +7,7 @@
     <input type="hidden" name="{{ key }}" value="{{ value }}">
   {% endfor %}
   {% if filters.nodate %}<input type="hidden" name="nodate" value="1">{% endif %}
+  {% if filters.inferred %}<input type="hidden" name="inferred" value="1">{% endif %}
   <input type="text" name="q" placeholder="{{ t('index.search_placeholder') }}" value="{{ filters.q }}">
 
   <select name="camera">
@@ -51,7 +52,7 @@
   <a class="export-btn" href="{{ url_for('export_csv', **filters) }}">{{ t('index.export_button') }}</a>
 </form>
 
-{% if filters.tags or filters.nodate %}
+{% if filters.tags or filters.nodate or filters.inferred %}
   <div class="active-tags">
     {% for tag in filters.tags %}
       {% set remaining = filters.tags | reject('equalto', tag) | list %}
@@ -64,6 +65,12 @@
       <span class="active-tag">
         {{ t('folders.undated') }}
         <a href="{{ url_for(endpoint, **dict(filters, nodate='', **extra)) }}">&times;</a>
+      </span>
+    {% endif %}
+    {% if filters.inferred %}
+      <span class="active-tag">
+        {{ t('index.guessed_pill') }}
+        <a href="{{ url_for(endpoint, **dict(filters, inferred='', **extra)) }}">&times;</a>
       </span>
     {% endif %}
   </div>

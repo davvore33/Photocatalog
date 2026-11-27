@@ -270,6 +270,10 @@ def scan_stage_a(
                 "tags_status": "pending",
                 "vision_raw_response": None,
                 "error_message": None,
+                # The file changed and was read again: a guess made for the old one may be stale
+                # (the new one may even carry a real date); `dates infer` can make it afresh.
+                "date_inferred": None,
+                "date_source": None,
             }
             db.update_image(conn, existing["id"], fields)
             _drop_thumbnail_if_unused(conn, existing["file_hash"])

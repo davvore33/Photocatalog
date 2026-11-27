@@ -91,6 +91,16 @@ The **Folders** page (`/folders`, linked in the header and from the grid's "Brow
 
 Photos whose EXIF has no usable date are not lost: they sit in a **No date** folder at the top level, which opens the grid with a removable "No date" filter (`?nodate=1`, also honored by the CSV export). The grouping is by time only for now; the page is built so other groupings (e.g. by tag clusters) can be added next to it.
 
+### Guessing dates for photos that have none
+
+Some files carry no date at all: an export or a messenger stripped the EXIF (on one real catalog, ~19% of the photos). Their modification time is no help: a copy or sync stamps it with the day of the copy (there, ~9000 files shared three distinct days), so it is deliberately never used. `photocatalog dates infer` instead looks for evidence, and prints how many photos each source dates (dry run unless `--apply`, which backs the catalog up first):
+
+- **filename**: the name holds a calendar-valid date (`2020-06-18_20-05-09.jpg`, `IMG_20201105_205700.jpg`). `DDMMYYYY` is not read, since it can't be told from `MMDDYYYY`.
+- **twin**: another catalogued photo has the same name and the same shape (rotation-insensitive), taken with the same camera. "Same camera" is the model that most dated photos under the nearest folder agree on, because camera counters wrap (`_DSC0560` exists once per 10000 shots) and two bodies can share a prefix. The command prints how often this rule is right when tried on photos whose date is known.
+- **original**: with `--originals FOLDER...`, originals with that name in folders that are *not* in the catalog (e.g. the RAWs a stripped export was made from). Only files whose name matches an undated photo are read, and only for the date and camera model; nothing is added to the catalog.
+
+A guess never replaces EXIF: it is stored in `date_inferred` with `date_source` saying how it was found, and the more trusted source wins when two disagree. The viewer files such photos under the guessed date (folders, from/to filters, calendar), the photo page says the date is a guess and where from, a **guessed date** filter (`?inferred=1`, offered from the Folders page with its count) lists just them, and the CSV export has both columns. Photos with neither a date nor a guess stay in the **No date** folder. `photocatalog dates clear [--source S]` forgets the guesses; real dates are never touched, and re-reading a changed file drops the guess made for the old one.
+
 ### Logging and timing telemetry
 
 While `photocatalog scan` runs, progress is printed to the terminal: a count of files found, then an update every 5 seconds during the folder walk (`1200/9000 files (…)`), and one line per tagged image with its position and a time estimate (`[12/340] tagged IMG_0012.jpg in 16.2s (ETA 1h25m, …)`).
