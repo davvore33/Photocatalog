@@ -12,6 +12,7 @@ pip install -e ".[dev]"                 # add ".[heic]" for iPhone HEIC support
 .venv/bin/pytest tests/test_scanner.py::test_name   # single test
 photocatalog scan <folder> [--model M] [--no-tag] [--no-scan] [--retry-errors] [--prune]
 photocatalog serve [--host --port --debug]           # viewer on http://127.0.0.1:8765; --host must be loopback (no auth)
+python scripts/bench_catalog.py [--photos N --scan-files N --db PATH]   # synthetic 100k catalog + page timings
 photocatalog stats | prune [--yes] | compact
 scripts/build_macos_app.sh [dest]        # builds the Photocatalog.app launcher (needs .venv/bin/photocatalog)
 ```
