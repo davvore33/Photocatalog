@@ -1,8 +1,10 @@
 import json
 import logging
+import os
 import sqlite3
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -78,6 +80,26 @@ def _vanished_twin(
         if Path(row["path"]).name == path.name and not Path(row["path"]).exists():
             return row
     return None
+
+
+def _respelled(old: str, new: str) -> bool:
+    """True if `old` and `new` are the very same file entry spelled two ways.
+
+    On case-insensitive filesystems (macOS and Windows by default) the old spelling of a file
+    renamed only in case still "exists", and macOS/Windows/Linux disagree on whether é as one
+    code point and as e + accent are one name. Without this the rename would look like an extra
+    copy and add a second row. The `samefile` check keeps two real files apart (hard links
+    have different names, and on case-sensitive volumes `A.jpg` and `a.jpg` are different files).
+    """
+    def key(path: str) -> str:
+        return unicodedata.normalize("NFC", path).casefold()
+
+    if old == new or key(old) != key(new):
+        return False
+    try:
+        return os.path.samefile(old, new)
+    except OSError:
+        return False
 
 
 def _insert_duplicate(
@@ -229,7 +251,11 @@ def scan_stage_a(
             siblings = db.get_images_by_hash(conn, file_hash)
             if siblings:
                 moved_from = next(
-                    (r for r in siblings if not Path(r["path"]).exists()), None
+                    (
+                        r for r in siblings
+                        if not Path(r["path"]).exists() or _respelled(r["path"], path_str)
+                    ),
+                    None,
                 )
                 if moved_from is not None:
                     db.update_image(
