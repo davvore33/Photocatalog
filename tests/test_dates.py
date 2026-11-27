@@ -124,7 +124,8 @@ def test_a_name_that_matches_several_days_is_skipped_as_ambiguous(conn):
 
 def test_different_shape_is_not_a_twin(conn):
     conn.add(f"{ROOT}/A7/processed/_DSC0003.JPG", None, None, size=(1000, 1000))  # square crop
-    assert _day_of(dates.plan_inference(conn.db), f"{ROOT}/A7/processed/_DSC0003.JPG") is None
+    plan = dates.plan_inference(conn.db, sources=(dates.SOURCE_TWIN,))  # shape is the twin rule's business
+    assert _day_of(plan, f"{ROOT}/A7/processed/_DSC0003.JPG") is None
 
 
 def test_a_folder_with_no_known_camera_gets_no_twin_guess(conn):
@@ -270,3 +271,76 @@ def test_neighbours_within_two_weeks_still_agree():
     assert shots.check("/n/_DSC9003.JPG", "M", "2021:03:14") is None  # nothing numbered near
     assert shots.check("/n/cover.jpg", "M", "2021:03:14") is None  # no shot number in the name
     assert shots.check("/n/_DSC1003.JPG", "OTHER", "2021:03:14") is None  # another camera's counter
+
+
+# ---- sequence: a shot number between two dated shots -----------------------------------------
+
+
+def _sequence_plan(conn, **kwargs):
+    return dates.plan_inference(conn.db, sources=(dates.SOURCE_SEQUENCE,), **kwargs)
+
+
+def test_sequence_dates_a_photo_between_two_shots_of_the_same_day(conn):
+    conn.add(f"{ROOT}/A7/_DSC1001.ARW", "2021:03:10", "ILCE-7M2")
+    conn.add(f"{ROOT}/A7/_DSC1009.ARW", "2021:03:10", "ILCE-7M2")
+    conn.add(f"{ROOT}/A7/processed/_DSC1005.JPG", None, None)
+    plan = _sequence_plan(conn, cameras={"A7/processed": "ILCE-7M2"})
+    assert _day_of(plan, f"{ROOT}/A7/processed/_DSC1005.JPG") == ("2021:03:10", "sequence")
+
+
+def test_sequence_needs_the_neighbours_to_share_a_day_unless_a_gap_is_allowed(conn):
+    conn.add(f"{ROOT}/A7/_DSC1001.ARW", "2021:03:10", "ILCE-7M2")
+    conn.add(f"{ROOT}/A7/_DSC1009.ARW", "2021:03:12", "ILCE-7M2")
+    conn.add(f"{ROOT}/A7/processed/_DSC1002.JPG", None, None)
+    conn.add(f"{ROOT}/A7/processed/_DSC1008.JPG", None, None)
+    cameras = {"A7/processed": "ILCE-7M2"}
+    assert _sequence_plan(conn, cameras=cameras).guesses == []
+    plan = _sequence_plan(conn, cameras=cameras, max_gap=3)
+    assert _day_of(plan, f"{ROOT}/A7/processed/_DSC1002.JPG") == ("2021:03:10", "sequence")  # the nearer shot
+    assert _day_of(plan, f"{ROOT}/A7/processed/_DSC1008.JPG") == ("2021:03:12", "sequence")
+
+
+def test_sequence_needs_a_dated_shot_on_each_side_and_the_same_camera(conn):
+    conn.add(f"{ROOT}/A7/_DSC1001.ARW", "2021:03:10", "ILCE-7M2")
+    conn.add(f"{ROOT}/A7/_DSC1009.ARW", "2021:03:10", "ILCE-7M3")  # another body with the same prefix
+    conn.add(f"{ROOT}/A7/processed/_DSC1005.JPG", None, None)
+    conn.add(f"{ROOT}/A7/processed/_DSC1100.JPG", None, None)
+    assert _sequence_plan(conn, cameras={"A7/processed": "ILCE-7M2"}).guesses == []
+
+
+def test_sequence_gives_up_when_the_number_is_on_record_elsewhere(conn):
+    # the counter wrapped: 1005 was shot in 2019 and again in 2021
+    conn.add(f"{ROOT}/A7/_DSC1001.ARW", "2021:03:10", "ILCE-7M2")
+    conn.add(f"{ROOT}/A7/_DSC1009.ARW", "2021:03:10", "ILCE-7M2")
+    conn.add(f"{ROOT}/A7/old/_DSC1005.ARW", "2019:06:01", "ILCE-7M2")
+    conn.add(f"{ROOT}/A7/processed/_DSC1005.JPG", None, None)
+    assert _sequence_plan(conn, cameras={"A7/processed": "ILCE-7M2"}).guesses == []
+
+
+def test_sequence_uses_originals_outside_the_catalog_as_reference_shots(conn, tmp_path):
+    for n in (1001, 1009):
+        raw = tmp_path / "raw" / f"_DSC{n:04d}.jpg"
+        raw.parent.mkdir(exist_ok=True)
+        exif = piexif.dump(
+            {"0th": {piexif.ImageIFD.Model: b"ILCE-7M2"}, "Exif": {piexif.ExifIFD.DateTimeOriginal: b"2022:05:06 10:00:00"}}
+        )
+        Image.new("RGB", (60, 40)).save(raw, exif=exif)
+    conn.add(f"{ROOT}/A7/processed/_DSC1005.JPG", None, None)
+    plan = _sequence_plan(conn, originals=[tmp_path / "raw"], cameras={"A7/processed": "ILCE-7M2"})
+    assert _day_of(plan, f"{ROOT}/A7/processed/_DSC1005.JPG") == ("2022:05:06", "sequence")
+    assert plan.originals_read == 2
+
+
+def test_a_camera_override_wins_over_the_folder_s_dated_photos():
+    cams = dates.CameraByFolder([(f"/n/Cameras/Canon/{i}.cr2", "M50") for i in range(6)], {"Canon/export": "EOS M50"})
+    assert cams.model_for("/n/Cameras/Canon/export/x.jpg") == "EOS M50"
+    assert cams.model_for("/n/Cameras/Canon/x.jpg") == "M50"
+
+
+def test_sequence_takes_the_day_of_the_same_numbered_shot_when_the_neighbours_agree(conn):
+    conn.add(f"{ROOT}/A7/_DSC1001.ARW", "2021:03:10", "ILCE-7M2")
+    conn.add(f"{ROOT}/A7/_DSC1005.ARW", "2021:03:10", "ILCE-7M2")  # the export's own RAW
+    conn.add(f"{ROOT}/A7/_DSC1009.ARW", "2021:03:10", "ILCE-7M2")
+    conn.add(f"{ROOT}/A7/processed/_DSC1005.JPG", None, None)
+    plan = _sequence_plan(conn, cameras={"A7/processed": "ILCE-7M2"})
+    assert _day_of(plan, f"{ROOT}/A7/processed/_DSC1005.JPG") == ("2021:03:10", "sequence")

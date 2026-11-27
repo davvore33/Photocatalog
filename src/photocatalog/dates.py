@@ -7,6 +7,8 @@ was found, so real and guessed dates stay apart and the guesses can be listed or
   twin      another catalogued photo has the same name and shape, from the same camera
   original  an original with that name sits in a folder given to ``--originals`` (typically the
             RAW a stripped export was made from, in a folder that was never catalogued)
+  sequence  the photo's shot number sits between two dated shots of the same camera taken on the
+            same day (a counter only grows, so what lies between them was shot that day)
 
 The file's modification time is deliberately not a source: a copy or a sync stamps it with the
 day of the copy, which is worse than no date (on the author's catalog ~9000 stripped photos
@@ -20,6 +22,11 @@ that camera numbered just before and after agree on the day (within two weeks). 
 catalog the twin rule alone was right 82% of the time; when the neighbours agreed 99%, and when
 they did not 9%, so contradicted guesses are dropped and unconfirmed ones are kept out unless
 asked for.
+
+The sequence source needs no same-named file, only the shot numbers: it is how exports whose
+RAW is gone are dated. Its reference shots are the dated catalogue photos plus every file under
+``--originals``. It is exact when both neighbours share a day; with a wider ``max_gap`` it takes
+the day of the nearer neighbour, which can be off by up to that many days.
 """
 
 import bisect
@@ -38,7 +45,8 @@ logger = logging.getLogger(__name__)
 SOURCE_FILENAME = "filename"
 SOURCE_TWIN = "twin"
 SOURCE_ORIGINAL = "original"
-ALL_SOURCES = (SOURCE_FILENAME, SOURCE_TWIN, SOURCE_ORIGINAL)  # in order of trust
+SOURCE_SEQUENCE = "sequence"
+ALL_SOURCES = (SOURCE_FILENAME, SOURCE_TWIN, SOURCE_ORIGINAL, SOURCE_SEQUENCE)  # in order of trust
 
 # A folder tells the camera when at least this many dated photos live under it and this share
 # of them agree on the model.
@@ -96,8 +104,11 @@ def _stem(path: str) -> str:
 class CameraByFolder:
     """The camera model a folder implies, from the dated photos under it."""
 
-    def __init__(self, dated: list[tuple[str, str]]):
-        """``dated``: (path, camera model) of photos with a real date and a model."""
+    def __init__(self, dated: list[tuple[str, str]], overrides: dict[str, str] | None = None):
+        """``dated``: (path, camera model) of photos with a real date and a model. ``overrides``:
+        folder name or path (``"Canon M50"``) -> model, for folders with no dated photo to learn
+        it from; it wins over what the photos say."""
+        self._overrides = {"/" + k.strip("/") + "/": v.strip() for k, v in (overrides or {}).items()}
         self._models: dict[str, Counter] = {}
         for path, model in dated:
             folder = os.path.dirname(path)
@@ -109,6 +120,10 @@ class CameraByFolder:
                 folder = parent
 
     def model_for(self, path: str) -> str | None:
+        here = os.path.dirname(path) + "/"
+        for marker, model in self._overrides.items():
+            if marker in here:
+                return model
         folder = os.path.dirname(path)
         while True:
             counts = self._models.get(folder)
@@ -160,6 +175,46 @@ class ShotNeighbours:
         if not near:
             return None
         return all(_days_between(s[1], day) <= _NEIGHBOUR_DAYS for s in near)
+
+
+class ShotSequence:
+    """Dated shots of each camera and name prefix ordered by number, to date a photo that falls between them."""
+
+    def __init__(self, dated: list[tuple[str, str, str]]):
+        """``dated``: (path, day, camera model)."""
+        self._shots: dict[tuple[str, str], list[tuple[int, int, str]]] = defaultdict(list)
+        for path, day, model in dated:
+            key = ShotNeighbours._key(path)
+            if key and model:
+                self._shots[(model.strip(), key[0])].append((key[1], date(*map(int, day.split(":"))).toordinal(), path))
+        for shots in self._shots.values():
+            shots.sort()
+        self._numbers = {k: [n for n, _d, _p in v] for k, v in self._shots.items()}
+
+    def day_for(self, path: str, model: str, max_gap: int = 0) -> str | None:
+        """The day of the photo, or None: no shot number, no dated shot on one side, the counter
+        wrapped between the neighbours, or they are more than ``max_gap`` days apart."""
+        key = ShotNeighbours._key(path)
+        if not key:
+            return None
+        slot = (model.strip(), key[0])
+        shots = self._shots.get(slot)
+        if not shots:
+            return None
+        i = bisect.bisect_left(self._numbers[slot], key[1])
+        lo = next((s for s in reversed(shots[:i]) if s[2] != path and s[0] != key[1]), None)
+        hi = next((s for s in shots[i:] if s[2] != path and s[0] != key[1]), None)
+        if lo is None or hi is None or hi[1] < lo[1] or hi[1] - lo[1] > max_gap:
+            return None
+        # Shots with this very number on record (typically the original of an export) must lie
+        # within the neighbours; if one does not, the counter wrapped and nothing here is safe.
+        same = [s[1] for s in shots[max(0, i - 4) : i + 4] if s[0] == key[1] and s[2] != path]
+        if any(not lo[1] <= d <= hi[1] for d in same):
+            return None
+        if same:
+            return date.fromordinal(same[0]).strftime("%Y:%m:%d")
+        nearer = lo if key[1] - lo[0] <= hi[0] - key[1] else hi
+        return date.fromordinal(nearer[1]).strftime("%Y:%m:%d")
 
 
 @dataclass
@@ -218,14 +273,15 @@ def _read_original(path: Path) -> tuple[str | None, str | None, float | None]:
     return normalize_day(fields.get("exif_datetime_original")), fields.get("exif_camera_model"), shape
 
 
-def _find_originals(roots: list[Path], stems: set[str]) -> list[Path]:
+def _find_originals(roots: list[Path], stems: set[str] | None) -> list[Path]:
+    """Image files under ``roots`` (only those named in ``stems`` unless that is None)."""
     wanted = set(config.SUPPORTED_EXTENSIONS) | raw_extract.RAW_EXTENSIONS
     found = []
     for root in roots:
         for folder, _dirs, files in os.walk(root):
             for name in files:
                 stem, ext = os.path.splitext(name)
-                if ext.lower() in wanted and stem.lower() in stems:
+                if ext.lower() in wanted and (stems is None or stem.lower() in stems) and not name.startswith("._"):
                     found.append(Path(folder) / name)
     return found
 
@@ -256,13 +312,21 @@ def check_twin_rule(dated: list[tuple[str, str, str, float | None]]) -> tuple[in
 
 
 def plan_inference(
-    conn, sources=ALL_SOURCES, originals: list[Path] | None = None, progress=None, include_unchecked: bool = False
+    conn,
+    sources=ALL_SOURCES,
+    originals: list[Path] | None = None,
+    progress=None,
+    include_unchecked: bool = False,
+    cameras: dict[str, str] | None = None,
+    max_gap: int = 0,
 ) -> Plan:
     """Work out the guesses for every photo that has no usable date and no guess yet. Writes nothing.
 
     Twin and original guesses must be confirmed by the neighbouring shots (see the module doc):
     contradicted ones are dropped, and ones with no neighbours to ask are kept out unless
-    ``include_unchecked``."""
+    ``include_unchecked``. ``cameras`` names the model of folders that have no dated photo to learn
+    it from; ``max_gap`` is the widest span in days between the two neighbours the sequence source
+    accepts (0 = they must share a day)."""
     plan = Plan()
     undated = [
         row
@@ -279,7 +343,7 @@ def plan_inference(
         )
         if normalize_day(row["exif_datetime_original"]) is not None
     ]
-    cameras = CameraByFolder([(path, model) for path, _day, model, _shape in dated])
+    folder_cameras = CameraByFolder([(path, model) for path, _day, model, _shape in dated], cameras)
     neighbours = ShotNeighbours([(path, day, model) for path, day, model, _shape in dated])
 
     def vetted(source: str, path: str, model: str, day: str) -> bool:
@@ -299,20 +363,26 @@ def plan_inference(
         plan.twin_check = check_twin_rule(dated)
 
     original_files: dict[str, list[tuple[str, str | None, float | None]]] = {}
-    if SOURCE_ORIGINAL in sources and originals:
-        stems = {_stem(row["path"]) for row in undated}
+    sequence_refs = [(path, day, model) for path, day, model, _shape in dated]
+    if (SOURCE_ORIGINAL in sources or SOURCE_SEQUENCE in sources) and originals:
+        # The sequence source needs every original (any one can be a neighbouring shot); the
+        # original source only those that share a name with an undated photo.
+        stems = None if SOURCE_SEQUENCE in sources else {_stem(row["path"]) for row in undated}
         files = _find_originals(originals, stems)
         for i, path in enumerate(files, 1):
             day, model, shape = _read_original(path)
             plan.originals_read += 1
             if day:
                 original_files.setdefault(path.stem.lower(), []).append((day, model, shape))
+                if model:
+                    sequence_refs.append((str(path), day, model))
             if progress and i % 200 == 0:
                 progress(f"  read {i}/{len(files)} originals")
 
+    sequence = ShotSequence(sequence_refs) if SOURCE_SEQUENCE in sources else None
     for row in undated:
         path, shape = row["path"], aspect(row["width"], row["height"])
-        stem, model = _stem(path), cameras.model_for(path)
+        stem, model = _stem(path), folder_cameras.model_for(path)
         found: dict[str, str] = {}
 
         if SOURCE_FILENAME in sources:
@@ -335,6 +405,11 @@ def plan_inference(
                 found[SOURCE_ORIGINAL] = day
             elif ambiguous and not day:
                 plan.ambiguous[SOURCE_ORIGINAL] += 1
+
+        if sequence is not None and model is not None:
+            day = sequence.day_for(path, model, max_gap)
+            if day:
+                found[SOURCE_SEQUENCE] = day
 
         for source in ALL_SOURCES:  # the most trusted source that found something wins
             if source in found:

@@ -278,8 +278,22 @@ def cmd_dates(args: argparse.Namespace) -> int:
         if "original" in sources and not originals:
             sources = tuple(s for s in sources if s != "original")
 
+        cameras = {}
+        for spec in args.camera:
+            folder, sep, model = spec.partition("=")
+            if not sep or not folder.strip("/ ") or not model.strip():
+                print(f"error: --camera expects FOLDER=MODEL, got {spec!r}", file=sys.stderr)
+                return 1
+            cameras[folder] = model
+
         plan = dates.plan_inference(
-            conn, sources=sources, originals=originals, progress=print, include_unchecked=args.include_unchecked
+            conn,
+            sources=sources,
+            originals=originals,
+            progress=print,
+            include_unchecked=args.include_unchecked,
+            cameras=cameras,
+            max_gap=args.max_gap,
         )
         by_source = plan.by_source()
         print(f"Photos with no usable date and no guess yet: {plan.undated}")
@@ -287,7 +301,7 @@ def cmd_dates(args: argparse.Namespace) -> int:
             if source not in sources:
                 continue
             line = f"  {source}: {by_source.get(source, 0)}"
-            if source == "original":
+            if source in ("original", "sequence") and plan.originals_read:
                 line += f"   ({plan.originals_read} originals read)"
             print(line)
             if source == "twin" and plan.twin_check and plan.twin_check[0]:
@@ -396,6 +410,22 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="FOLDER",
         help="folders (not in the catalog) holding originals, e.g. the RAWs a stripped export came from",
+    )
+    infer_p.add_argument(
+        "--camera",
+        action="append",
+        default=[],
+        metavar="FOLDER=MODEL",
+        help='the camera model of a folder that has no dated photo to learn it from, e.g. --camera "Canon M50=EOS M50" '
+        "(repeatable; FOLDER is a folder name or path)",
+    )
+    infer_p.add_argument(
+        "--max-gap",
+        type=int,
+        default=0,
+        metavar="DAYS",
+        help="sequence source: accept a photo whose neighbouring dated shots are up to DAYS apart and use the nearer "
+        "one's day (default 0: both must share the day, which is exact)",
     )
     infer_p.add_argument("--sources", nargs="+", choices=list(dates.ALL_SOURCES), default=list(dates.ALL_SOURCES))
     infer_p.add_argument(
