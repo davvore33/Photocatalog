@@ -35,9 +35,10 @@ Goal: know what is true today on all three OSes and at 100k photos, so later pha
 
 **Exit:** green CI on three OSes; benchmark numbers written down; viewer cannot bind outside loopback.
 
-**Status (2026-11-27): done except the first CI run on GitHub.**
+**Status (2026-11-27): done. CI is green on three OSes.**
 - Done: INV-5, INV-3 (`prune` and `compact` had no backup), LICENSE and metadata, path tests (they found a real bug: a case-only or accent-only rename created a duplicate row on macOS/Windows; fixed with `_respelled`), benchmark script and [results](benchmarks.md).
-- Pending: push and see the CI matrix run; expect failures on Windows/Linux and fix them here. Windows drive-letter/UNC behaviour and the real-NAS scan time are still unmeasured.
+- CI: the first run failed only on Windows (two viewer bugs that assumed `/` in paths, four POSIX assumptions in tests); fixed in `c1b9e23`, all six jobs green. Linux and macOS passed first time.
+- Still unmeasured: Windows drive-letter/UNC behaviour on a real machine, the real-NAS scan time, Windows/Linux benchmark numbers, and the Q-6 thresholds are still awaiting your decision.
 - The 100k risk did not materialize: every page ≤ 150 ms warm, so no index or query work is needed before phase 1.
 
 ## Phase 1 — Foundations

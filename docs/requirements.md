@@ -99,14 +99,14 @@ Extension happens at **boundaries** (config, external programs, a documented dat
 | ID | Requirement | P | Today |
 |---|---|---|---|
 | NFR-1 | **Scale: 100,000 photos.** Grid, filters, `/folders`, `/api/day-counts` stay responsive. Thresholds to be fixed (proposal: < 1 s p95) and verified on a synthetic catalog. | M | 🟡 (warm cache: every page ≤ 150 ms at 100k synthetic and 48.7k real; cold cache and NAS not measured, see [benchmarks](benchmarks.md)) |
-| NFR-2 | **Cross-platform:** macOS, Windows, Linux with the same features; test suite in CI on all three. | M | 🟡 (workflow written, not yet run on GitHub) |
+| NFR-2 | **Cross-platform:** macOS, Windows, Linux with the same features; test suite in CI on all three. | M | ✅ (suite green on macOS, Windows, Linux × Python 3.10 and 3.14; the first run found two Windows path bugs in the viewer, now fixed) |
 | NFR-3 | **Data in the OS-standard directories** (Application Support / AppData / XDG), not `~/.photocatalog`. | S | ❌ |
 | NFR-4a | **No terminal after installation.** One command (or shortcut) starts the app and opens the browser; scanning, setup, provider choice and maintenance all happen in the viewer. | M | 🟡 |
 | NFR-4b | **Installer per OS** (no Python, no pip) for non-technical users. Not delivered by setuptools; deferred past v1 (D-12). | S | ❌ (macOS launcher only) |
 | NFR-5 | Hardware needs are stated and degrade gracefully: smaller local model, remote provider, or catalog without tags. | M | ❌ |
 | NFR-6 | **Understandable errors in the UI** (provider unreachable, drive not mounted, model missing, invalid API key), with a suggested action; technical detail stays in the log. | M | 🟡 |
 | NFR-7 | **Versioned schema migrations:** a catalog from an earlier version upgrades with no loss and no manual step. | M | 🟡 (`_migrate` is ad hoc, no version number) |
-| NFR-8 | **Robust paths:** drive letters and UNC on Windows, case sensitivity, Unicode normalization (macOS NFD vs NFC) without identical files appearing moved or duplicated. | M | 🟡 (case and accent respelling fixed and tested on macOS; drive letters and UNC untested until CI runs) |
+| NFR-8 | **Robust paths:** drive letters and UNC on Windows, case sensitivity, Unicode normalization (macOS NFD vs NFC) without identical files appearing moved or duplicated. | M | 🟡 (case and accent respelling fixed and tested on macOS; the suite passes on Windows CI, but drive letters and UNC are only covered where tests exercise them: no real-Windows or UNC scan has been run) |
 | NFR-9 | Crash resilience: each photo is saved immediately; no scan restarts from zero. | M | ✅ |
 | NFR-10 | Bounded memory: exports and large lists stream. | M | ✅ |
 | NFR-11 | **Updates are manual.** No automatic network check (INV-1). | M | ✅ |
