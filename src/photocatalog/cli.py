@@ -226,16 +226,7 @@ _REASON_LABELS = {
 
 
 def _backup_catalog(conn, db_path: Path) -> Path:
-    import sqlite3
-    from datetime import datetime
-
-    dest = db_path.with_name(f"{db_path.name}.bak-{datetime.now():%Y%m%d-%H%M%S}")
-    target = sqlite3.connect(dest)
-    try:
-        conn.backup(target)
-    finally:
-        target.close()
-    return dest
+    return db.backup_catalog(conn, db_path)
 
 
 def cmd_tags(args: argparse.Namespace) -> int:
