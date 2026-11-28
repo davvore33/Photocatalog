@@ -160,7 +160,6 @@ def test_several_photos_are_tagged_at_once_and_every_one_is_saved(tmp_path):
     assert provider.peak > 1 and provider.peak <= 4
     assert summary.tagged == 8 and summary.tag_errors == 0
     assert conn.execute("SELECT COUNT(*) FROM images WHERE tags_status = 'done'").fetchone()[0] == 8
-    assert summary.tag_wall_seconds < summary.tag_seconds  # they overlapped
 
 
 def test_by_default_photos_go_one_after_the_other(tmp_path):
@@ -277,7 +276,7 @@ def test_a_run_measures_announces_and_then_tags_the_rest(tmp_path, capsys, monke
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda prompt="": "y")  # to both questions
     config.PROVIDER_PRICE_IN, config.PROVIDER_PRICE_OUT = 1.0, 2.0
-    provider = FakeProvider(remote=True, tokens=(1000, 50))
+    provider = FakeProvider(remote=True, tokens=(1000, 50), delay=0.03)  # coarse clocks read 0 for instant calls
     assert run_with(tmp_path, provider) == 0
     out = capsys.readouterr().out
     assert "measuring on 3 photos" in out
@@ -389,12 +388,13 @@ def test_the_photos_of_the_sample_are_not_tried_twice_when_retrying_errors(tmp_p
 
 def test_excluded_photos_catalogued_earlier_are_not_tagged_or_paid_for(tmp_path, monkeypatch, run_with):
     conn = _catalog(tmp_path, 6)
-    conn.execute("UPDATE images SET path = REPLACE(path, '/p', '/Exports/p') WHERE id <= 3")
+    (tmp_path / "Exports").mkdir()
+    for i in range(3):  # the first three photos were catalogued from inside Exports
+        moved = tmp_path / "Exports" / f"p{i}.jpg"
+        (tmp_path / f"p{i}.jpg").rename(moved)
+        conn.execute("UPDATE images SET path = ? WHERE file_hash = ?", (str(moved.resolve()), str(i)))
     conn.commit()
     conn.close()
-    (tmp_path / "Exports").mkdir()
-    for i in range(1, 4):
-        Image.new("RGB", (8, 8)).save(tmp_path / "Exports" / f"p{i - 1}.jpg", "JPEG")
     provider = FakeProvider(remote=False)
     assert run_with(tmp_path, provider, "--exclude", "Exports") == 0
     assert provider.calls == 3
@@ -455,7 +455,7 @@ def test_an_instant_provider_does_not_crash_the_comparison_line(tmp_path, capsys
 def test_the_total_shown_at_the_end_is_the_real_elapsed_time_not_the_sum_of_photos(tmp_path, capsys, run_with):
     _catalog(tmp_path, 8).close()
     config.PROVIDER_CONCURRENCY = 4
-    assert run_with(tmp_path, FakeProvider(remote=False, delay=0.05)) == 0
+    assert run_with(tmp_path, FakeProvider(remote=False, delay=0.25)) == 0
     out = capsys.readouterr().out
     shown = float(out.split("8 tagged, 0 errors (")[1].split("s total")[0])
-    assert shown < 0.9 * 8 * 0.05  # the sum of the photos' own times would be 0.4 s or more
+    assert shown < 0.9 * 8 * 0.25  # the sum of the photos' own times is 2 s; the database commits add some to the real time

@@ -43,9 +43,10 @@ def test_is_excluded(relative, patterns, expected):
 
 
 def test_excluded_folders_and_files_are_left_out_of_the_walk(library):
-    assert _names(library, []) == ["@eaDir/thumb.jpg", "Exports/print/d.jpg", "Exports/web/c.jpg",
-                                   "TRIP2/e.jpg", "a.jpg", "trip/b.jpg", "trip/draft.tmp.jpg"]
-    assert _names(library, ["@eaDir", "Exports", "*.tmp.jpg"]) == ["TRIP2/e.jpg", "a.jpg", "trip/b.jpg"]
+    # (compared sorted: Windows orders paths ignoring case)
+    assert sorted(_names(library, [])) == sorted(["@eaDir/thumb.jpg", "Exports/print/d.jpg", "Exports/web/c.jpg",
+                                                  "TRIP2/e.jpg", "a.jpg", "trip/b.jpg", "trip/draft.tmp.jpg"])
+    assert sorted(_names(library, ["@eaDir", "Exports", "*.tmp.jpg"])) == ["TRIP2/e.jpg", "a.jpg", "trip/b.jpg"]
 
 
 def test_an_excluded_folder_is_not_even_entered(library, monkeypatch):
