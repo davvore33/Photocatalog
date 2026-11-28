@@ -1,3 +1,4 @@
+import fnmatch
 import json
 import logging
 import os
@@ -34,15 +35,48 @@ class ScanSummary:
     tag_seconds: float = 0.0
 
 
-def iter_image_files(folder: Path, skip_raw: bool = False):
-    for path in sorted(folder.rglob("*")):
-        suffix = path.suffix.lower()
-        if skip_raw and suffix in raw_extract.RAW_EXTENSIONS:
+def is_excluded(relative: str, patterns) -> bool:
+    """Is this path, relative to the scanned folder and written with '/', excluded?
+
+    A pattern without a '/' matches the name of any folder or file on the way (``@eaDir``, ``*.tmp``);
+    one with a '/' matches the path from the scanned folder (``Exports/web*``), and so everything
+    below it. Matching ignores case. ``*`` and ``?`` are the only wildcards."""
+    parts = relative.replace("\\", "/").strip("/").split("/")
+    for pattern in patterns:
+        pattern = pattern.replace("\\", "/").strip("/").lower()
+        if not pattern:
             continue
-        if suffix not in config.SUPPORTED_EXTENSIONS:
-            continue
-        if path.is_file():
-            yield path
+        if "/" in pattern:
+            if any(fnmatch.fnmatchcase("/".join(parts[:i]).lower(), pattern) for i in range(1, len(parts) + 1)):
+                return True
+        elif any(fnmatch.fnmatchcase(part.lower(), pattern) for part in parts):
+            return True
+    return False
+
+
+def iter_image_files(folder: Path, skip_raw: bool = False, exclude=None):
+    """Image files under ``folder``, in path order. Excluded folders are not entered at all (a NAS's
+    system folders can hold more files than the photos). ``exclude`` defaults to the profile's."""
+    patterns = list(config.SCAN_EXCLUDE if exclude is None else exclude)
+    found = []
+    for current, dirs, names in os.walk(folder):
+        here = Path(current)
+        relative = here.relative_to(folder).as_posix()
+        prefix = "" if relative == "." else relative + "/"
+        if patterns:
+            dirs[:] = [d for d in dirs if not is_excluded(prefix + d, patterns)]
+        for name in names:
+            path = here / name
+            suffix = path.suffix.lower()
+            if skip_raw and suffix in raw_extract.RAW_EXTENSIONS:
+                continue
+            if suffix not in config.SUPPORTED_EXTENSIONS:
+                continue
+            if patterns and is_excluded(prefix + name, patterns):
+                continue
+            if path.is_file():
+                found.append(path)
+    yield from sorted(found)
 
 
 def _format_duration(seconds: float) -> str:
@@ -188,14 +222,16 @@ def scan_stage_a(
     summary: ScanSummary,
     cancel_event: threading.Event | None = None,
     skip_raw: bool = False,
+    exclude=None,
 ) -> bool:
     """Walk the folder, dedupe by hash, and populate everything that needs no network.
+    ``exclude``: patterns for folders and files to leave out (see ``is_excluded``); default the profile's.
 
     Returns False if cancel_event was set before the walk finished, True otherwise.
     """
     logger.info("scan stage A starting: folder=%s", folder)
     t0 = time.monotonic()
-    files = list(iter_image_files(folder, skip_raw=skip_raw))
+    files = list(iter_image_files(folder, skip_raw=skip_raw, exclude=exclude))
     total = len(files)
     logger.info("scan stage A: found %d image files", total)
     last_progress = time.monotonic()
@@ -440,18 +476,28 @@ def scan_stage_b(
     return True
 
 
-def prune(conn: sqlite3.Connection, folder: Path | None = None) -> list[str]:
+def prune(
+    conn: sqlite3.Connection, folder: Path | None = None, exclude=None, dry_run: bool = False
+) -> list[str]:
     """Remove catalog entries whose source file no longer exists. Returns removed paths.
 
     If `folder` is given, only entries under it are considered, so pruning after a
-    folder-scoped scan can't wipe photos that live on an unmounted volume.
+    folder-scoped scan can't wipe photos that live on an unmounted volume. With a folder, entries
+    that its exclusion patterns (``exclude``, default the profile's) now leave out go too: that is how
+    files catalogued before a pattern was written get cleaned up. Without a folder there is no
+    "relative to" to match against, so only missing files are removed. ``dry_run`` only lists them.
     """
     root = folder.resolve() if folder is not None else None
+    patterns = list(config.SCAN_EXCLUDE if exclude is None else exclude) if root is not None else []
     removed = []
     for row in conn.execute("SELECT id, path, file_hash FROM images").fetchall():
         if root is not None and not _is_under(row["path"], root):
             continue
-        if not Path(row["path"]).exists():
+        excluded = bool(patterns) and is_excluded(Path(row["path"]).relative_to(root).as_posix(), patterns)
+        if excluded or not Path(row["path"]).exists():
+            if dry_run:
+                removed.append(row["path"])
+                continue
             db.delete_image(conn, row["id"])
             _drop_thumbnail_if_unused(conn, row["file_hash"])
             removed.append(row["path"])

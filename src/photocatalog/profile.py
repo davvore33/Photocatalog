@@ -32,6 +32,7 @@ _SCHEMA = {
         "prompt": str,
     },
     "provider": {"kind": str, "base_url": str, "structured_output": str},
+    "scan": {"exclude": list},
     "tags": {"aliases": dict},
     "dates": {"sources": list, "filename_patterns": list, "cameras": dict},
 }
@@ -103,6 +104,9 @@ def load(path: Path | None = None) -> dict:
             if data["language"] not in TRANSLATIONS:
                 raise ProfileError(f"'language' is {data['language']!r}; the interface is available in {', '.join(TRANSLATIONS)}")
         _check_provider(data.get("provider", {}))
+        _check_strings(data.get("scan", {}).get("exclude", []), "scan.exclude", pairs=False)
+        if any(not p.strip().strip("/\\") for p in data.get("scan", {}).get("exclude", [])):
+            raise ProfileError("scan.exclude has an empty pattern, which would leave out everything")
         if "sources" in data.get("dates", {}) and not data["dates"]["sources"]:
             raise ProfileError("'dates.sources' is empty; list at least one source, or leave the setting out")
         _check_strings(data.get("tags", {}).get("aliases", {}), "tags.aliases", pairs=True)
@@ -154,6 +158,8 @@ def apply(profile: dict) -> None:
         config.PROVIDER_URL = provider["base_url"].strip().rstrip("/")
     if "structured_output" in provider:
         config.PROVIDER_STRUCTURED = provider["structured_output"]
+    if "exclude" in profile.get("scan", {}):
+        config.SCAN_EXCLUDE = list(profile["scan"]["exclude"])
     if "aliases" in profile.get("tags", {}):
         # tags are stored normalized (lowercase, single spaces), so the synonym table must match them
         config.TAG_ALIASES = {normalize_name(a): normalize_name(c) for a, c in profile["tags"]["aliases"].items()}

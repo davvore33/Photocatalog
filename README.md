@@ -91,6 +91,11 @@ timeout_seconds = 600
 language = "English"       # the language of the tags
 # prompt = "..."           # replaces the built-in prompt entirely
 
+[scan]
+# Folders and files the scan leaves out: a name matches at any depth, a path with "/" starts from the
+# scanned folder, "*" and "?" are wildcards, case is ignored. `scan --exclude PATTERN` adds more.
+# exclude = ["@eaDir", "#recycle", "Exports/web", "*.tmp"]
+
 [tags.aliases]             # synonyms for `tags consolidate`
 "street lamp" = "lamp"
 
@@ -120,6 +125,8 @@ model = "gpt-4o-mini"    # the model name that service knows
 ```
 
 then run `photocatalog provider setup`. It says in plain words what is sent (the photo shrunk to at most 896 px and re-encoded, plus the tagging instructions; never the file name or folder, EXIF or GPS), asks you to agree, and stores the API key in the system keyring: never in the settings file or in a log. Agreeing is recorded for that address only, and until you do, nothing is sent. Where the system has no keyring, storing a key is refused (nothing is written in plain text); set `PHOTOCATALOG_API_KEY` in the environment instead. A server on your own network that needs no key: `photocatalog provider setup --no-key`. `photocatalog provider status` shows what is in use; `photocatalog provider forget [--url ADDRESS]` removes the key and the agreement. `setup --yes` agrees without asking and never prompts for a key (use the environment variable). A key stored for an address wins over the environment variable. Plain `http://` is accepted only for your own machine or network, and redirects are never followed, so photos go only to the address you agreed to. If the account runs out of credit the run stops and the remaining photos stay pending. The service sets its own rules for what it keeps and what it charges: read them before agreeing.
+
+Excluded folders are not even entered, which matters on a NAS whose system folders hold thousands of thumbnails. Photos catalogued before you wrote a pattern stay until `photocatalog scan FOLDER --prune`, which now removes missing **and** excluded entries under that folder (after backing the catalog up).
 
 ### Multi-tag filtering and CSV export
 

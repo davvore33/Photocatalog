@@ -26,7 +26,10 @@ def cmd_scan(args: argparse.Namespace) -> int:
     with db.open_db(db_path) as conn:
         if not args.no_scan:
             print(f"Scanning {folder} ...")
-            scanner.scan_stage_a(conn, folder, summary, skip_raw=getattr(args, "skip_raw", False))
+            scanner.scan_stage_a(
+                conn, folder, summary, skip_raw=getattr(args, "skip_raw", False),
+                exclude=[*config.SCAN_EXCLUDE, *(args.exclude or [])],
+            )
             print(
             f"  {summary.scanned} files seen: "
             f"{summary.added} added, {summary.updated} updated, "
@@ -60,8 +63,12 @@ def cmd_scan(args: argparse.Namespace) -> int:
             )
 
         if args.prune:
-            removed = scanner.prune(conn, folder=folder)
-            print(f"Pruned {len(removed)} missing files under {folder}")
+            exclude = [*config.SCAN_EXCLUDE, *(args.exclude or [])]
+            if scanner.prune(conn, folder=folder, exclude=exclude, dry_run=True):
+                backup = _backup_catalog(conn, db_path)  # a file on an unplugged disk looks "missing"
+                print(f"Catalog backed up to {backup}")
+            removed = scanner.prune(conn, folder=folder, exclude=exclude)
+            print(f"Pruned {len(removed)} missing or excluded files under {folder}")
 
     elapsed = time.monotonic() - t0
     print(f"Done in {elapsed:.1f}s.")
@@ -368,6 +375,10 @@ def build_parser() -> argparse.ArgumentParser:
       )
     scan_p.add_argument(
         "--retry-errors", action="store_true", help="Also retry previously failed images"
+    )
+    scan_p.add_argument(
+        "--exclude", action="append", metavar="PATTERN",
+        help="leave out folders or files matching PATTERN (repeatable; added to [scan] exclude in the settings file)",
     )
     scan_p.add_argument(
         "--prune",

@@ -36,7 +36,7 @@ Image editing · import/copy into a managed library · sync or cloud storage · 
 | FR-3 | Scan can be interrupted and resumed; a failure on one file never stops the others. | M | ✅ |
 | FR-4 | Start and monitor a scan **from the viewer**, with folder picker and progress; no terminal. | M | ✅ |
 | FR-5 | **Offline volumes:** photos on an unplugged drive stay in the catalog, marked unavailable, and are not removed by `prune`. | S | ❓ |
-| FR-32 | **Scan exclusions:** folders or patterns skipped by the scanner (NAS system folders, the folder where batch exports land). Otherwise exported files are scanned as new photos and, with a paid provider, tagged at a cost. | S | ❌ |
+| FR-32 | **Scan exclusions:** folders or patterns skipped by the scanner (NAS system folders, the folder where batch exports land). Otherwise exported files are scanned as new photos and, with a paid provider, tagged at a cost. | S | ✅ (`[scan] exclude` and `scan --exclude`; `scan --prune` removes what was catalogued before the pattern existed) |
 
 ### AI tagging
 | ID | Requirement | P | Today |

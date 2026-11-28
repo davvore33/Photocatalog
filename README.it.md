@@ -91,6 +91,11 @@ timeout_seconds = 600
 language = "English"       # la lingua dei tag
 # prompt = "..."           # sostituisce del tutto il prompt integrato
 
+[scan]
+# Cartelle e file che lo scan salta: un nome vale a qualsiasi profondità, un percorso con "/" parte dalla
+# cartella scansionata, "*" e "?" sono jolly, le maiuscole non contano. `scan --exclude PATTERN` ne aggiunge.
+# exclude = ["@eaDir", "#recycle", "Exports/web", "*.tmp"]
+
 [tags.aliases]             # sinonimi per `tags consolidate`
 "street lamp" = "lamp"
 
@@ -120,6 +125,8 @@ model = "gpt-4o-mini"    # il nome del modello che quel servizio conosce
 ```
 
 poi esegui `photocatalog provider setup`. Dice in parole semplici cosa viene inviato (la foto ridotta a 896 px al massimo e ricodificata, più le istruzioni di tagging; mai nome o cartella del file, EXIF o GPS), ti chiede di acconsentire e salva la chiave API nel portachiavi del sistema: mai nel file delle impostazioni né in un log. Il consenso vale solo per quell'indirizzo e, finché non lo dai, non viene inviato nulla. Dove il sistema non ha un portachiavi, salvare la chiave viene rifiutato (niente in chiaro); imposta invece `PHOTOCATALOG_API_KEY` nell'ambiente. Per un server sulla tua rete che non vuole chiave: `photocatalog provider setup --no-key`. `photocatalog provider status` mostra cosa è in uso; `photocatalog provider forget [--url INDIRIZZO]` toglie chiave e consenso. `setup --yes` acconsente senza chiedere e non chiede mai la chiave (usa la variabile d'ambiente). Una chiave salvata per un indirizzo vince sulla variabile d'ambiente. `http://` semplice è accettato solo per il tuo computer o la tua rete, e i reindirizzamenti non vengono mai seguiti: le foto vanno solo all'indirizzo acconsentito. Se il credito dell'account finisce la run si ferma e le foto rimaste restano in attesa. Il servizio decide da sé cosa conserva e quanto costa: leggi le sue regole prima di acconsentire.
+
+Le cartelle escluse non vengono nemmeno aperte, il che conta su un NAS le cui cartelle di sistema contengono migliaia di miniature. Le foto catalogate prima di scrivere un pattern restano finché non esegui `photocatalog scan CARTELLA --prune`, che ora rimuove le voci mancanti **e** quelle escluse sotto quella cartella (dopo aver salvato una copia del catalogo).
 
 ### Filtro multi-tag ed export CSV
 

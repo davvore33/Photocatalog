@@ -93,6 +93,7 @@ PROMPT_OVERRIDE = None  # a complete replacement for vision.PROMPT
 TAG_ALIASES: dict[str, str] = {}  # synonym -> canonical tag, merged by `tags consolidate`
 DATE_SOURCES = None  # None: every source (`dates infer` is only ever run on request)
 DATE_FILENAME_PATTERNS: list[str] = []  # extra regexes with three groups: year, month, day
+SCAN_EXCLUDE: list[str] = []  # folder/file patterns the scan leaves out (FR-32)
 DATE_CAMERAS: dict[str, str] = {}  # folder name -> camera model, for folders with no dated photo
 
 THUMBNAIL_SIZE = (320, 320)
