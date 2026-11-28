@@ -1,0 +1,39 @@
+# The setup this project was built around, as a profile. Copy it to your settings file (run
+# `photocatalog paths` to see where that is) and change what you like. Everything is optional:
+# without a file Photocatalog uses neutral defaults.
+
+# Interface language: "it" or "en". Left out, it follows the browser.
+language = "it"
+
+[tagging]
+# A model that answers directly (no step-by-step reasoning): about 6 s per photo instead of ~28 s.
+model = "qwen3-vl:8b-instruct"
+# Tags are written in English; the plural/singular merging of `tags consolidate` is English-only.
+language = "English"
+
+# Synonyms merged by `photocatalog tags consolidate --apply`. They suit a library of street and
+# protest photography; yours will differ. A one-off merge is also possible with `tags merge`.
+[tags.aliases]
+"demonstration" = "protest"
+"public demonstration" = "protest"
+"street protest" = "protest"
+"demonstrators" = "protesters"
+"public gathering" = "gathering"
+"people gathering" = "gathering"
+"city street" = "street"
+"urban street" = "street"
+"public square" = "square"
+"city square" = "square"
+"plaza" = "square"
+"marching" = "march"
+"historical building" = "historic building"
+"historical buildings" = "historic building"
+
+[dates]
+# `dates infer` only ever runs when you ask for it; this limits which sources it tries by default.
+# sources = ["filename", "twin", "original", "sequence"]
+
+# Folders with no photo that has a real date to learn the camera from (e.g. an export folder):
+# folder name = the camera model as it appears in EXIF.
+# [dates.cameras]
+# "Canon M50" = "Canon EOS M50"

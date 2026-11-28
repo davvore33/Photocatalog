@@ -169,3 +169,11 @@ def test_paths_command_prints_where_things_live(tmp_path, capsys):
     assert cli.main(["paths"]) == 0
     out = capsys.readouterr().out
     assert str(config.DEFAULT_DB_PATH) in out and "settings file:" in out and "not created" in out
+
+
+def test_the_example_profile_is_valid_and_carries_the_authors_setup():
+    example = Path(__file__).parent.parent / "examples" / "profile-author.toml"
+    loaded = profile.load(example)
+    assert loaded["tagging"]["model"] == "qwen3-vl:8b-instruct"
+    assert loaded["tags"]["aliases"]["demonstration"] == "protest"
+    assert len(loaded["tags"]["aliases"]) == 14  # what CURATED_ALIASES held

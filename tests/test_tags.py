@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from photocatalog import cli, db, tags
+from photocatalog import cli, config, db, tags
 
 
 @pytest.fixture
@@ -63,6 +63,25 @@ def test_singular_candidates():
         assert tags.singular_candidates(singular) == []
 
 
+# The synonym table this project's author used to have hardcoded; now a user setting (see examples/).
+AUTHOR_ALIASES = {
+    "demonstration": "protest",
+    "public demonstration": "protest",
+    "street protest": "protest",
+    "demonstrators": "protesters",
+    "public gathering": "gathering",
+    "people gathering": "gathering",
+    "city street": "street",
+    "urban street": "street",
+    "public square": "square",
+    "city square": "square",
+    "plaza": "square",
+    "marching": "march",
+    "historical building": "historic building",
+    "historical buildings": "historic building",
+}
+
+
 def test_plan_merges_plural_only_when_the_singular_exists(conn):
     _catalog(conn, {"flag": 3, "flags": 5, "protesters": 4, "glass": 2, "glasses": 6, "bus": 1})
 
@@ -82,7 +101,7 @@ def test_plan_handles_every_rule_and_chains(conn):
         "2024": 1, "bad,tag": 1,                                      # junk
     })
 
-    plan = tags.plan_consolidation(conn)
+    plan = tags.plan_consolidation(conn, AUTHOR_ALIASES)
 
     assert plan.delete == ["2024", "bad,tag"]
     assert plan.aliases["demonstration"] == "protest"
@@ -154,3 +173,23 @@ def test_cli_merge(tmp_path: Path):
 
     assert _vocab(db.connect(db_path)) == {"crowd": 7}
     assert cli.main(["tags", "merge", "crowd", "--into", "crowd", "--db", str(db_path)]) == 1
+
+
+def test_no_synonyms_are_merged_unless_the_user_listed_them(conn):
+    _catalog(conn, {"protest": 10, "demonstration": 8})
+    assert tags.plan_consolidation(conn).aliases == {}
+    assert tags.plan_consolidation(conn, {"demonstration": "protest"}).aliases == {"demonstration": "protest"}
+
+
+def test_the_profile_s_aliases_are_the_default_table(conn, monkeypatch):
+    monkeypatch.setattr(config, "TAG_ALIASES", {"demonstration": "protest"})
+    _catalog(conn, {"protest": 10, "demonstration": 8})
+    assert tags.plan_consolidation(conn).aliases == {"demonstration": "protest"}
+
+
+def test_english_plural_rules_are_not_applied_to_tags_in_another_language(conn, monkeypatch):
+    _catalog(conn, {"flag": 3, "flags": 5})
+    assert tags.plan_consolidation(conn).aliases == {"flags": "flag"}
+    monkeypatch.setattr(config, "TAG_LANGUAGE", "Italian")
+    assert tags.plan_consolidation(conn).aliases == {}
+    assert tags.canonical_name(conn, "flags") == "flags"
