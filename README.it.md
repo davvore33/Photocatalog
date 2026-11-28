@@ -42,7 +42,7 @@ photocatalog tags merge a b --into c      # unisce tag specifici in uno solo
 
 `serve` stampa ogni passo (apertura del catalogo, avvio, poi `READY … open http://127.0.0.1:8765/`) e si rifiuta di partire, spiegando perché, se la porta è già occupata. La porta predefinita è 8765, non 5000: su macOS il ricevitore AirPlay usa la 5000 e risponde `403 Forbidden` su IPv6, quindi `http://localhost:5000` non funziona nemmeno con questo server attivo su `127.0.0.1`. Il viewer non ha un login ed espone i percorsi delle tue foto, quindi ascolta solo su questo computer: `--host` accetta `127.0.0.1`, `::1` o `localhost` e rifiuta qualsiasi altro valore.
 
-Il catalogo (`~/.photocatalog/catalog.db`) e le thumbnail (`~/.photocatalog/thumbnails/`) vivono fuori dal repository. Lo scan è incrementale e ripartibile: ri-lanciare `scan` sulla stessa cartella salta i file invariati e riprende il tagging da dove interrotto. I file spostati o rinominati mantengono i tag (un disco rimontato con un altro nome, es. `Untitled 1`, viene riconosciuto da nome/dimensione/data senza rileggere ogni file), le copie identiche di un file vengono catalogate a parte (riusando i tag dell'originale senza ritaggarle) e un'immagine corrotta viene saltata con un avviso invece di interrompere lo scan. Se Ollama non è raggiungibile o il modello non è stato scaricato, il tagging si ferma subito e le immagini restano in attesa (*non* vengono segnate come errore). `scan --prune` rimuove solo le voci sotto la cartella scansionata; usa `photocatalog prune` per controllare tutto il catalogo.
+Il catalogo, le thumbnail e i log vivono fuori dal repository, nella tua cartella dati (vedi [Impostazioni](#impostazioni)). Lo scan è incrementale e ripartibile: ri-lanciare `scan` sulla stessa cartella salta i file invariati e riprende il tagging da dove interrotto. I file spostati o rinominati mantengono i tag (un disco rimontato con un altro nome, es. `Untitled 1`, viene riconosciuto da nome/dimensione/data senza rileggere ogni file), le copie identiche di un file vengono catalogate a parte (riusando i tag dell'originale senza ritaggarle) e un'immagine corrotta viene saltata con un avviso invece di interrompere lo scan. Se Ollama non è raggiungibile o il modello non è stato scaricato, il tagging si ferma subito e le immagini restano in attesa (*non* vengono segnate come errore). `scan --prune` rimuove solo le voci sotto la cartella scansionata; usa `photocatalog prune` per controllare tutto il catalogo.
 
 ### Scansionare dal browser
 
@@ -69,11 +69,41 @@ La pagina di dettaglio ha i pulsanti **Apri** (l'app predefinita del file, es. A
 
 ### Tenere piccolo il vocabolario dei tag
 
-Il modello descrive le cose in modo diverso da foto a foto, quindi uno stesso concetto finisce in tanti tag (`banner` / `banners`, `street_lamp` / `street lamp`, `raised arm` / `arm raised`). `photocatalog tags consolidate` mostra cosa unirebbe e `--apply` lo fa (dopo aver salvato il catalogo accanto come `catalog.db.bak-<data>`): varianti di grafia/underscore, plurali il cui singolare esiste già (`glasses` volutamente non viene unito a `glass`), le stesse parole in ordine diverso, una breve lista di sinonimi ovvi (`CURATED_ALIASES` in `src/photocatalog/tags.py`, es. `demonstration` → `protest`) e scarti come JSON sfuggito o numeri isolati. Ogni unione viene ricordata in `tag_aliases`, così le scansioni successive usano gli stessi nomi. Su un catalogo reale di 14k foto ha ridotto 4073 tag a 3555.
+Il modello descrive le cose in modo diverso da foto a foto, quindi uno stesso concetto finisce in tanti tag (`banner` / `banners`, `street_lamp` / `street lamp`, `raised arm` / `arm raised`). `photocatalog tags consolidate` mostra cosa unirebbe e `--apply` lo fa (dopo aver salvato il catalogo accanto come `catalog.db.bak-<data>`): varianti di grafia/underscore, plurali il cui singolare esiste già (`glasses` volutamente non viene unito a `glass`; solo inglese, quindi saltato se la lingua dei tag non lo è), le stesse parole in ordine diverso, i sinonimi che hai elencato in `[tags.aliases]` nel file delle impostazioni (nessuno di default; [`examples/profile-author.toml`](examples/profile-author.toml) contiene la lista di un fotografo, es. `demonstration` → `protest`) e scarti come JSON sfuggito o numeri isolati. Ogni unione viene ricordata in `tag_aliases`, così le scansioni successive usano gli stessi nomi. Su un catalogo reale di 14k foto ha ridotto 4073 tag a 3555.
 
 ### Lingua
 
-Nell'header c'è un selettore **IT / EN** — imposta un cookie e ridisegna subito tutta l'interfaccia (nav, filtri, etichette, messaggi d'errore, progresso scan) nella lingua scelta. Le traduzioni vivono in `src/photocatalog/viewer/i18n.py`.
+Nell'header c'è un selettore **IT / EN** — imposta un cookie e ridisegna subito tutta l'interfaccia (nav, filtri, etichette, messaggi d'errore, progresso scan) nella lingua scelta. Se non scegli, l'interfaccia segue `language` nel file delle impostazioni, poi la lingua del browser, poi l'inglese. Le traduzioni vivono in `src/photocatalog/viewer/i18n.py`.
+
+### Impostazioni
+
+Tutto funziona senza file di impostazioni. Per cambiare qualcosa crea `config.toml` nella cartella delle impostazioni (`photocatalog paths` stampa dove si trova e quale cartella dati è in uso):
+
+```toml
+language = "it"            # interfaccia: "it" o "en"
+page_size = 60
+# data_dir = "/Volumes/Veloce/photocatalog"
+
+[tagging]
+model = "qwen3-vl:8b"
+ollama_url = "http://localhost:11434/api/chat"   # oppure l'Ollama di un altro computer
+timeout_seconds = 600
+language = "English"       # la lingua dei tag
+# prompt = "..."           # sostituisce del tutto il prompt integrato
+
+[tags.aliases]             # sinonimi per `tags consolidate`
+"street lamp" = "lamp"
+
+[dates]                    # usato da `dates infer`
+# sources = ["filename", "twin", "original", "sequence"]
+# filename_patterns = ['IMG_(\d{4})(\d\d)(\d\d)']   # gruppi: anno, mese, giorno
+# [dates.cameras]
+# "Canon M50" = "Canon EOS M50"
+```
+
+Un'impostazione sbagliata o con il tipo errato è un errore che la nomina: non viene mai ignorata. Dove stanno le cose: la cartella dati è `$PHOTOCATALOG_DATA_DIR` se impostata, altrimenti `data_dir` del file, altrimenti la tua `~/.photocatalog` esistente (un catalogo esistente non viene mai spostato), altrimenti la cartella standard del sistema (`~/Library/Application Support/Photocatalog` su macOS, `%LOCALAPPDATA%\Photocatalog` su Windows, `~/.local/share/photocatalog` su Linux). `PHOTOCATALOG_CONFIG` indica un file di impostazioni altrove. [`examples/profile-author.toml`](examples/profile-author.toml) è la configurazione attorno a cui è nato il progetto.
+
+Il catalogo porta una versione dello schema. Aprirne uno scritto da una versione precedente lo aggiorna da solo, dopo averne salvato una copia accanto (`catalog.db.bak-<data>-pre-schema-N`); uno scritto da una versione *più recente* viene rifiutato senza toccarlo.
 
 ### Filtro multi-tag ed export CSV
 
@@ -98,6 +128,9 @@ Alcuni file non hanno nessuna data: un'esportazione o un'app di messaggistica ha
 - **filename**: il nome contiene una data valida (`2020-06-18_20-05-09.jpg`, `IMG_20201105_205700.jpg`). `GGMMAAAA` non viene letto, perché non si distingue da `MMGGAAAA`.
 - **twin**: un'altra foto del catalogo ha lo stesso nome e la stessa forma (senza badare alla rotazione), scattata con la stessa camera. "Stessa camera" è il modello su cui concorda la maggior parte delle foto datate sotto la cartella più vicina, perché i contatori delle macchine ripartono (`_DSC0560` esiste una volta ogni 10000 scatti) e due corpi macchina possono avere lo stesso prefisso. Il comando stampa anche quanto spesso questa regola indovina, provata sulle foto di cui la data è nota.
 - **original**: con `--originals CARTELLA...`, gli originali con quel nome in cartelle che *non* sono nel catalogo (per esempio i RAW da cui è stata fatta un'esportazione senza metadati). Si leggono solo i file il cui nome corrisponde a una foto senza data, e solo per data e modello di camera; nel catalogo non viene aggiunto niente.
+- **sequence**: non serve una foto con lo stesso nome, solo il numero di scatto: cade tra due scatti datati della stessa camera fatti lo stesso giorno, e un contatore cresce soltanto, quindi è stata scattata quel giorno. Data le esportazioni di cui il RAW non esiste più. `--max-gap GIORNI` accetta anche vicini distanti fino a quei giorni e prende il giorno del più vicino (può sbagliare di altrettanto).
+
+Per una cartella senza foto datate da cui imparare la camera (una cartella di export) dillo tu: `--camera "Canon M50=Canon EOS M50"` (ripetibile; oppure `[dates.cameras]` nelle impostazioni). Nomi di file nel tuo stile: `filename_patterns` nelle impostazioni.
 
 Una deduzione non sostituisce mai l'EXIF: va in `date_inferred` con `date_source` che dice come è stata trovata, e se due fonti discordano vince la più affidabile. Il viewer mette queste foto sotto la data dedotta (cartelle, filtri da/a, calendario), la pagina della foto dice che la data è dedotta e da dove, un filtro **data dedotta** (`?inferred=1`, proposto dalla pagina Cartelle con il suo conteggio) elenca solo quelle, e l'export CSV ha entrambe le colonne. Le foto senza né data né deduzione restano nella cartella **Senza data**. `photocatalog dates clear [--source S]` dimentica le deduzioni; le date vere non vengono mai toccate, e rileggere un file modificato scarta la deduzione fatta per quello vecchio.
 
@@ -105,7 +138,7 @@ Una deduzione non sostituisce mai l'EXIF: va in `date_inferred` con `date_source
 
 Mentre `photocatalog scan` gira, l'avanzamento viene stampato nel terminale: quanti file sono stati trovati, poi un aggiornamento ogni 5 secondi durante la scansione della cartella (`1200/9000 files (…)`) e una riga per ogni immagine taggata con la sua posizione e il tempo stimato (`[12/340] tagged IMG_0012.jpg in 16.2s (ETA 1h25m, …)`).
 
-Ogni esecuzione (CLI o avviata dal browser) scrive log **sia sul terminale che su un file rotante** in `~/.photocatalog/logs/photocatalog.log` (5MB × 3 backup) — inizio/fine scan, risultato di ogni tagging, file saltati ed errori, tutti con timestamp. Il riepilogo della CLI (`Scanning ...`, `X tagged, Y errors`) resta com'è; il file di log ha la traccia completa per-file, anche per gli scan avviati dal browser, che prima non avevano alcun output visibile da nessuna parte.
+Ogni esecuzione (CLI o avviata dal browser) scrive log **sia sul terminale che su un file rotante** nella cartella `logs` della tua cartella dati (`photocatalog.log`) (5MB × 3 backup) — inizio/fine scan, risultato di ogni tagging, file saltati ed errori, tutti con timestamp. Il riepilogo della CLI (`Scanning ...`, `X tagged, Y errors`) resta com'è; il file di log ha la traccia completa per-file, anche per gli scan avviati dal browser, che prima non avevano alcun output visibile da nessuna parte.
 
 La durata di ogni tentativo di tagging viene registrata per modello nel DB del catalogo. Questo alimenta:
 - **Stato live**: il badge in alto a destra e il pannello di progresso su `/scan` mostrano il tempo trascorso e la velocità media di questo scan (s/immagine) mentre è in corso.
