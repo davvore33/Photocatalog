@@ -16,6 +16,8 @@ benchmark   ├─> schema versioning ─> config + data dir ─> provider inter
                                                                                      └─> keyring · consent · concurrency
 ```
 
+Phase 2b (UX/UI review) sits between 2 and 3 because Phase 3 adds the first screens a new user sees; it does not depend on the rest of Phase 2, so it can start while FR-22 and FR-24 are finished.
+
 Off the critical path (can run in parallel any time): INV-5, LICENSE, selection (FR-28), open-with (FR-27).
 
 ---
@@ -76,6 +78,24 @@ Goal: tagging works with local, remote-machine and remote-API models, with the u
 
 **Exit:** the same photos tagged through Ollama and the remote provider; the pre-run summary matches measured reality within an agreed margin; no key in files or logs.
 
+## Phase 2b — UX/UI review (proposed, between phases 2 and 3)
+
+Goal: before Phase 3 builds new screens (first-run setup, error messages, maintenance), fix the interaction and visual foundations of the viewer, so those screens are built on them and not on habits that grew around one user. Today's UI is ~1,100 lines of templates and one 458-line stylesheet, written feature by feature; nobody but the author has used it, and the requirements have no usability or accessibility criterion at all (NFR-6 asks for understandable errors, nothing more).
+
+| Item | Reqs | Size | Notes |
+|---|---|---|---|
+| Review of the existing screens: grid, detail, folders, scan, filters, calendar | new | M | Heuristic review, then three or more people who are **not** the author do the core tasks cold (find photos by tag, by date, open the original, scan a folder) while we watch and say nothing. Output: a findings list with severity. |
+| Accessibility baseline (needs a new requirement, proposed **NFR-9**: WCAG 2.2 AA for the viewer) | new | M | Keyboard-only use of every screen, visible focus, contrast, labels on every control, real `alt` text, nothing that needs a mouse (the calendar popup is the likely offender), reduced motion. |
+| Visual system | new | S | Colors, spacing and type sizes as named variables in the one stylesheet; light and dark following the system; one look for buttons, banners, and empty/loading/error states. No UI framework: the viewer stays dependency-free. |
+| One message pattern for errors and notices | NFR-6 | S | What happened, what to do next, technical detail folded away, in both languages. Phase 3's error work builds on it. |
+| Empty states and first impressions | new | S | Empty catalog, no results for a filter, scan running, photos not tagged yet. These are also the entry point of Phase 3's first-run flow. |
+| Window sizes and density | new | S | Small laptop to large monitor, narrow windows, how many photos per row, large originals. |
+| Text in both languages | FR-15 | S | Longer Italian strings do not break layouts; dates and numbers follow the language. |
+
+**Exit:** findings written down with severity and every high one fixed; a keyboard-only walkthrough and an automated accessibility check pass on each screen; a first-time person completes the four core tasks without help; the visual system and the message pattern are documented in `CLAUDE.md` so Phase 3 reuses them.
+
+**Decisions needed:** who the test people are (three to five, not developers, not you), and whether WCAG 2.2 AA is the target or a lighter bar. **Not done here on purpose:** new features. This phase changes how existing things look and behave.
+
 ## Phase 3 — No terminal after install
 
 Goal: a non-technical user finishes setup and does everything in the viewer.
@@ -89,7 +109,7 @@ Goal: a non-technical user finishes setup and does everything in the viewer.
 | Maintenance in the viewer: stats, prune, compact, restore | FR-17 | M | Needs a backup list. |
 | Hardware guidance | NFR-5 | S | Written down and surfaced in setup. |
 
-**Exit:** on a clean machine, from `pipx install` to a first tagged scan with no terminal use after the install command.
+**Exit:** on a clean machine, from `pipx install` to a first tagged scan with no terminal use after the install command. **Checkpoint:** someone who is not a developer does this on a machine they have never used, with nobody explaining, and what stops them is fixed before the phase closes (the same test as Phase 2b, on the new screens).
 
 ## Phase 4 — Extensibility
 
@@ -126,4 +146,5 @@ Goal: users take their data and photos to other tools.
 | Phase 0 | **Q-6** performance thresholds (the benchmark gives candidate numbers). |
 | Phase 2 | **Q-4** which remote APIs beyond an OpenAI-compatible endpoint. |
 | Phase 2 | **Q-5** is the "local only" folder flag wanted? |
+| Phase 2b | **Q-10** accessibility target (proposal: WCAG 2.2 AA) and who the test people are. |
 | After v1.0 | **Q-9** is an in-process plugin API wanted? Assumed **no** for v1. |
