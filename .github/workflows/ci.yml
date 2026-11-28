@@ -1,9 +1,7 @@
 name: tests
 
 on:
-  push:
-    branches: [main] # other branches run through their pull request, not twice
-  pull_request:
+  pull_request: # only on pull requests, so a push to a branch with one does not run it twice
   workflow_dispatch:
 
 jobs:
