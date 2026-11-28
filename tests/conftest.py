@@ -19,6 +19,7 @@ def _isolate_profile(_isolate_data_dir, tmp_path_factory, monkeypatch):
     """Never read the real settings file, and undo whatever a test's profile put into config."""
     monkeypatch.setenv(config.PROFILE_ENV, str(tmp_path_factory.mktemp("no-profile") / "config.toml"))
     monkeypatch.delenv(config.DATA_DIR_ENV, raising=False)
+    monkeypatch.setattr(config, "UI_LANGUAGE", "it")  # most viewer tests assert Italian text
     snapshot = {name: value for name, value in vars(config).items() if name.isupper()}
     yield
     for name, value in snapshot.items():

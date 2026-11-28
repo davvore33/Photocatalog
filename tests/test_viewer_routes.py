@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-from photocatalog import db
+from photocatalog import config, db
 from photocatalog.viewer.app import create_app
 
 
@@ -456,3 +456,26 @@ def test_day_counts_ignore_the_date_filters_themselves(busy_days):
     assert busy_days.get("/api/day-counts?from=2024-12-01&to=2024-12-31").get_json() == {
         "2024-03-01": 3, "2024-12-20": 1,
     }
+
+
+# --- interface language -------------------------------------------------------
+
+
+def _lang_of(html: str) -> str:
+    return html.split('<html lang="', 1)[1].split('"', 1)[0]
+
+
+def test_language_follows_the_cookie_then_the_profile_then_the_browser(client, monkeypatch):
+    monkeypatch.setattr(config, "UI_LANGUAGE", None)
+    en_browser = {"Accept-Language": "en-US,en;q=0.9"}
+    it_browser = {"Accept-Language": "it-IT,it;q=0.9"}
+
+    assert _lang_of(client.get("/", headers=it_browser).get_data(as_text=True)) == "it"
+    assert _lang_of(client.get("/", headers=en_browser).get_data(as_text=True)) == "en"
+    assert _lang_of(client.get("/").get_data(as_text=True)) == "en"  # no signal at all: English
+
+    monkeypatch.setattr(config, "UI_LANGUAGE", "it")  # the profile beats the browser
+    assert _lang_of(client.get("/", headers=en_browser).get_data(as_text=True)) == "it"
+
+    client.get("/lang/en")  # the user's own choice beats the profile
+    assert _lang_of(client.get("/", headers=it_browser).get_data(as_text=True)) == "en"

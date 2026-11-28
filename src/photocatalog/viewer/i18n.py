@@ -1,4 +1,5 @@
-DEFAULT_LANG = "it"
+# What is shown when nothing says otherwise, and for a string a language lacks.
+DEFAULT_LANG = "en"
 
 TRANSLATIONS = {
     "it": {
@@ -226,6 +227,24 @@ TRANSLATIONS = {
         "scan.confirm_risky": "You're about to scan \"{path}\", a very broad folder. This could take hours and walk through system files. Continue?",
     },
 }
+
+
+def negotiate(accept_language: str | None) -> str | None:
+    """The best supported language for an Accept-Language header ("it-IT,it;q=0.9,en;q=0.8"), or
+    None if it names none we have. Only the primary subtag counts: it-CH is Italian."""
+    ranked = []
+    for position, part in enumerate((accept_language or "").split(",")):
+        code, _, params = part.strip().partition(";")
+        quality = 1.0
+        if params.strip().startswith("q="):
+            try:
+                quality = float(params.strip()[2:])
+            except ValueError:
+                continue
+        primary = code.strip().lower().split("-")[0]
+        if primary in TRANSLATIONS and quality > 0:
+            ranked.append((-quality, position, primary))
+    return min(ranked)[2] if ranked else None
 
 
 def translate(lang: str, key: str, **kwargs) -> str:
