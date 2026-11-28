@@ -33,6 +33,7 @@ ollama pull qwen3-vl:8b       # default vision model
 ```bash
 photocatalog scan ~/Pictures/Vacation     # scan a folder and update the catalog
 photocatalog serve                         # start the viewer at http://127.0.0.1:8765
+photocatalog stop                          # stop it (or press "Stop viewer" in the page)
 photocatalog stats                         # catalog statistics
 photocatalog prune                         # remove entries for files that no longer exist (backs up first)
 photocatalog compact                       # strip unused EXIF blobs from older entries and shrink the DB (backs up first)
@@ -40,7 +41,7 @@ photocatalog tags consolidate [--apply]    # merge plural/synonym/spelling varia
 photocatalog tags merge a b --into c       # fold specific tags into one
 ```
 
-`serve` logs each step (opening the catalog, starting, then `READY … open http://127.0.0.1:8765/`) and refuses to start, with an explanation, if its port is already taken. The default port is 8765, not 5000: on macOS the AirPlay Receiver owns 5000 and answers `403 Forbidden` on IPv6, so `http://localhost:5000` fails even while this server runs on `127.0.0.1`. The viewer has no login and exposes your photo paths, so it only listens on this computer: `--host` accepts `127.0.0.1`, `::1` or `localhost` and refuses anything else.
+`serve` logs each step (opening the catalog, starting, then `READY … open http://127.0.0.1:8765/`) and refuses to start, with an explanation, if its port is already taken. The default port is 8765, not 5000: on macOS the AirPlay Receiver owns 5000 and answers `403 Forbidden` on IPv6, so `http://localhost:5000` fails even while this server runs on `127.0.0.1`. **Stopping it:** press **Stop viewer** at the top of any page, run `photocatalog stop` (`--port` if you changed it), or press Ctrl+C in the terminal that runs it. If a browser-started scan is running it is stopped too (the page asks first): photos already analyzed are saved, the one being tagged stays pending. Both only work on this computer. A viewer started before this existed has no stop command: end that one by its process. The viewer has no login and exposes your photo paths, so it only listens on this computer: `--host` accepts `127.0.0.1`, `::1` or `localhost` and refuses anything else.
 
 The catalog, thumbnails and logs live outside the repository, in your data folder (see [Settings](#settings)). Scanning is incremental and resumable: re-running `scan` on the same folder skips unchanged files and resumes tagging where it left off. Moved or renamed files keep their tags (a disk remounted under another name, e.g. `Untitled 1`, is recognized by name/size/date without re-reading every file), identical copies of a file are cataloged separately (reusing the original's tags instead of re-tagging), and a corrupt image is skipped with a warning instead of aborting the scan. If Ollama is unreachable or the model isn't pulled, tagging stops right away and the remaining images stay pending (they are *not* marked as errors). `scan --prune` only removes entries under the scanned folder; use `photocatalog prune` to check the whole catalog.
 

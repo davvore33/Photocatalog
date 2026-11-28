@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="{{ current_lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ t('quit.title') }} - Photocatalog</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main id="main" tabindex="-1">
+    <div class="empty-state">
+      <h1 class="empty-title">{{ t('quit.title') }}</h1>
+      {% if scan_stopped %}<p>{{ t('quit.scan_stopped') }}</p>{% endif %}
+      <p>{{ t('quit.body') }}</p>
+    </div>
+  </main>
+</body>
+</html>

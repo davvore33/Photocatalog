@@ -5,6 +5,11 @@ TRANSLATIONS = {
     "it": {
         "nav.scan": "+ Scansiona",
         "nav.folders": "Cartelle",
+        "nav.quit": "Ferma il viewer",
+        "quit.title": "Il viewer è fermo.",
+        "quit.body": "Puoi chiudere questa scheda. Per riavviarlo, lancia «photocatalog serve» (o riapri l'app).",
+        "quit.scan_stopped": "Una scansione era in corso ed è stata fermata: le foto già analizzate sono salvate, le altre restano da fare.",
+        "quit.confirm_scan": "Una scansione è in corso e verrà fermata. Le foto già analizzate sono salvate. Fermare il viewer?",
         "a11y.skip_to_content": "Vai al contenuto",
         "a11y.main_nav": "Navigazione principale",
         "a11y.language": "Lingua",
@@ -153,6 +158,11 @@ TRANSLATIONS = {
     "en": {
         "nav.scan": "+ Scan",
         "nav.folders": "Folders",
+        "nav.quit": "Stop viewer",
+        "quit.title": "The viewer has stopped.",
+        "quit.body": "You can close this tab. To start it again, run “photocatalog serve” (or reopen the app).",
+        "quit.scan_stopped": "A scan was running and has been stopped: photos already analyzed are saved, the rest are still to do.",
+        "quit.confirm_scan": "A scan is running and will be stopped. Photos already analyzed are saved. Stop the viewer?",
         "a11y.skip_to_content": "Skip to content",
         "a11y.main_nav": "Main navigation",
         "a11y.language": "Language",

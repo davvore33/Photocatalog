@@ -3,9 +3,11 @@ import io
 import json
 import logging
 import re
+import signal
 import sqlite3
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -251,10 +253,18 @@ def _shortcuts() -> list[tuple[str, Path]]:
     return [(key, p) for key, p in candidates if p.is_dir()]
 
 
+def _stop_server() -> None:
+    """Fallback when nothing better was installed: interrupt the process like Ctrl+C. It does
+    not work when the process was started with SIGINT ignored (a shell's `cmd &`), so
+    `photocatalog serve` replaces it with the server's own `shutdown`."""
+    signal.raise_signal(signal.SIGINT)
+
+
 def create_app(db_path: Path) -> Flask:
     logging_setup.setup_logging()
     app = Flask(__name__)
     app.config["DB_PATH"] = db_path
+    app.config["STOP_SERVER"] = _stop_server  # tests replace it: they must not interrupt pytest
 
     def get_conn() -> sqlite3.Connection:
         if "conn" not in g:
@@ -611,6 +621,21 @@ def create_app(db_path: Path) -> Flask:
     def scan_stop():
         jobs.request_stop()
         return redirect(url_for("scan_page", path=request.form.get("folder", "")))
+
+    @app.route("/quit", methods=["POST"])
+    def quit_viewer():
+        """Stop the viewer (the only other way is to kill the process). Like /open, it acts on
+        the machine running the server, so only that machine may ask; the Origin check above
+        keeps a web page from asking on the user's behalf. A running scan is stopped: photos
+        already saved stay, the one being tagged stays pending."""
+        if request.remote_addr not in _LOOPBACK_ADDRS:
+            abort(403)
+        scan_was_running = jobs.request_stop()
+        logger.info("viewer stop requested (scan running: %s)", scan_was_running)
+        threading.Timer(0.5, app.config["STOP_SERVER"]).start()
+        if request.accept_mimetypes.best == "application/json":
+            return jsonify(stopped=True, app="photocatalog", scan_stopped=scan_was_running)
+        return render_template("stopped.html", scan_stopped=scan_was_running)
 
     @app.route("/open/<int:image_id>", methods=["POST"])
     def open_original(image_id: int):

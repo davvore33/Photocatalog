@@ -197,6 +197,35 @@ def _is_loopback(host: str) -> bool:
         return host.lower() == "localhost"  # any other name could resolve to a LAN address
 
 
+def cmd_stop(args: argparse.Namespace) -> int:
+    """Ask the viewer running on this computer to stop (what the "Stop viewer" button does)."""
+    import requests
+
+    if not _is_loopback(args.host):
+        print(f"error: {args.host!r} is not this computer; the viewer only runs on 127.0.0.1, ::1 or localhost.", file=sys.stderr)
+        return 2
+    host = f"[{args.host}]" if ":" in args.host else args.host
+    url = f"http://{host}:{args.port}/quit"
+    try:
+        resp = requests.post(url, headers={"Accept": "application/json"}, timeout=5)
+        body = resp.json() if resp.ok else {}
+    except requests.ConnectionError:
+        print(f"No viewer is running on port {args.port}.", file=sys.stderr)
+        return 1
+    except (requests.RequestException, ValueError):
+        body = {}
+    if body.get("app") != "photocatalog":
+        print(
+            f"error: whatever answers on port {args.port} did not confirm it is the photocatalog viewer "
+            f"(an older version has no stop command: end it with its process, or from the terminal it "
+            f"runs in with Ctrl+C).",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"Viewer on port {args.port} stopped." + (" A running scan was stopped too." if body.get("scan_stopped") else ""))
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .viewer.app import create_app
 
@@ -236,7 +265,23 @@ def cmd_serve(args: argparse.Namespace) -> int:
     logger.info("starting web server on %s (Ctrl+C to stop)", url)
     if not args.debug:  # the debug reloader runs this twice; skip the readiness probe there
         threading.Thread(target=_announce_when_listening, args=(url, started), daemon=True).start()
-    app.run(host=args.host, port=args.port, debug=args.debug)
+    if args.debug:
+        app.run(host=args.host, port=args.port, debug=args.debug)
+        return 0
+
+    # Our own server loop rather than app.run: "Stop viewer" has to end it from another thread,
+    # and `shutdown` does that whether or not the process can receive Ctrl+C.
+    from werkzeug.serving import make_server
+
+    server = make_server(args.host, args.port, app, threaded=True)
+    app.config["STOP_SERVER"] = server.shutdown
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    logger.info("viewer stopped")
     return 0
 
 
@@ -477,6 +522,11 @@ def build_parser() -> argparse.ArgumentParser:
     serve_p.add_argument("--port", type=int, default=config.DEFAULT_PORT)
     serve_p.add_argument("--debug", action="store_true")
     serve_p.set_defaults(func=cmd_serve)
+
+    stop_p = subparsers.add_parser("stop", help="Stop the viewer that `serve` started")
+    stop_p.add_argument("--host", default="127.0.0.1")
+    stop_p.add_argument("--port", type=int, default=config.DEFAULT_PORT)
+    stop_p.set_defaults(func=cmd_stop)
 
     stats_p = subparsers.add_parser("stats", help="Show catalog statistics")
     stats_p.add_argument("--db", default=str(config.DEFAULT_DB_PATH))

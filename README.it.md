@@ -33,6 +33,7 @@ ollama pull qwen3-vl:8b       # modello vision di default
 ```bash
 photocatalog scan ~/Pictures/Vacanze     # scansiona una cartella e aggiorna il catalogo
 photocatalog serve                        # avvia il viewer su http://127.0.0.1:8765
+photocatalog stop                         # lo ferma (o premi «Ferma il viewer» nella pagina)
 photocatalog stats                        # statistiche sul catalogo
 photocatalog prune                        # rimuove le voci di file non più esistenti (prima fa il backup)
 photocatalog compact                      # toglie i blob EXIF inutili dalle voci vecchie e riduce il DB (prima fa il backup)
@@ -41,6 +42,8 @@ photocatalog tags merge a b --into c      # unisce tag specifici in uno solo
 ```
 
 `serve` stampa ogni passo (apertura del catalogo, avvio, poi `READY … open http://127.0.0.1:8765/`) e si rifiuta di partire, spiegando perché, se la porta è già occupata. La porta predefinita è 8765, non 5000: su macOS il ricevitore AirPlay usa la 5000 e risponde `403 Forbidden` su IPv6, quindi `http://localhost:5000` non funziona nemmeno con questo server attivo su `127.0.0.1`. Il viewer non ha un login ed espone i percorsi delle tue foto, quindi ascolta solo su questo computer: `--host` accetta `127.0.0.1`, `::1` o `localhost` e rifiuta qualsiasi altro valore.
+
+**Fermarlo:** premi **Ferma il viewer** in alto in qualsiasi pagina, lancia `photocatalog stop` (con `--port` se hai cambiato porta), oppure premi Ctrl+C nel terminale dove gira. Se è in corso uno scan avviato dal browser, viene fermato anche quello (la pagina chiede conferma): le foto già analizzate sono salvate, quella in lavorazione resta da fare. Funzionano solo da questo computer. Un viewer avviato prima di questa funzione non ha il comando: quello va terminato dal suo processo.
 
 Il catalogo, le thumbnail e i log vivono fuori dal repository, nella tua cartella dati (vedi [Impostazioni](#impostazioni)). Lo scan è incrementale e ripartibile: ri-lanciare `scan` sulla stessa cartella salta i file invariati e riprende il tagging da dove interrotto. I file spostati o rinominati mantengono i tag (un disco rimontato con un altro nome, es. `Untitled 1`, viene riconosciuto da nome/dimensione/data senza rileggere ogni file), le copie identiche di un file vengono catalogate a parte (riusando i tag dell'originale senza ritaggarle) e un'immagine corrotta viene saltata con un avviso invece di interrompere lo scan. Se Ollama non è raggiungibile o il modello non è stato scaricato, il tagging si ferma subito e le immagini restano in attesa (*non* vengono segnate come errore). `scan --prune` rimuove solo le voci sotto la cartella scansionata; usa `photocatalog prune` per controllare tutto il catalogo.
 

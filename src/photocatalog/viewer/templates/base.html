@@ -18,6 +18,9 @@
       <a class="scan-status-badge" id="global-scan-badge" href="{{ url_for('scan_page') }}" hidden>
         <span class="dot" aria-hidden="true"></span><span id="global-scan-text"></span>
       </a>
+      <form class="quit-form" method="post" action="{{ url_for('quit_viewer') }}" id="quit-form">
+        <button type="submit" class="quit-button">{{ t('nav.quit') }}</button>
+      </form>
       <div class="lang-toggle" role="group" aria-label="{{ t('a11y.language') }}">
         <a href="{{ url_for('set_lang', code='it', next=request.full_path) }}" lang="it" hreflang="it" {% if current_lang == 'it' %}class="active" aria-current="true"{% endif %}>IT</a>
         <a href="{{ url_for('set_lang', code='en', next=request.full_path) }}" lang="en" hreflang="en" {% if current_lang == 'en' %}class="active" aria-current="true"{% endif %}>EN</a>
@@ -47,6 +50,7 @@
       scan_failed: {{ t('scan.failed') | tojson }},
       scan_failed_action: {{ t('scan.failed_action') | tojson }},
       details: {{ t('notice.details') | tojson }},
+      quit_confirm_scan: {{ t('quit.confirm_scan') | tojson }},
       confirm_risky: {{ t('scan.confirm_risky') | tojson }},
       catalog_url: {{ url_for('index') | tojson }},
       scan_status_url: {{ url_for('scan_status') | tojson }},
@@ -93,6 +97,12 @@
         // network hiccup, ignore and retry on next tick
       }
     }
+    document.getElementById('quit-form').addEventListener('submit', (event) => {
+      // the badge is visible only while a browser-started scan runs
+      if (!document.getElementById('global-scan-badge').hidden && !confirm(T.quit_confirm_scan)) {
+        event.preventDefault();
+      }
+    });
     pollGlobalScanStatus();
     setInterval(pollGlobalScanStatus, 3000);
   </script>
