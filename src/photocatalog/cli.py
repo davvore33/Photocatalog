@@ -8,9 +8,90 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import config, dates, db, exif_extract, keystore, logging_setup, profile, providers, scanner, tags, vision
+from . import config, dates, db, estimate, exif_extract, keystore, logging_setup, profile, providers, scanner, tags, vision
 
 logger = logging.getLogger(__name__)
+
+
+def _tag_with_summary(conn, summary, args, folder) -> int:
+    """Stage B with the announcement FR-22 asks for: tag a few photos to measure, say what the rest
+    will take and cost, and go on only when the user agrees. Returns an exit code (0: carry on).
+    A remote service is asked about *before* the first photo leaves, then again with the numbers."""
+    provider = providers.default_provider()  # refuses a remote one that was never agreed to
+    exclude = [*config.SCAN_EXCLUDE, *(args.exclude or [])]
+    scope = {"retry_errors": args.retry_errors, "folder": folder, "exclude": exclude}
+    pending = scanner.count_pending(conn, **scope)
+    if pending == 0:
+        print("  nothing to tag")
+        return 0
+    sample = config.SAMPLE_PHOTOS
+    first = min(sample, pending)
+    if provider.remote and not _confirm_remote_start(provider, pending, first, args.yes):
+        print(f"  stopped before anything was sent: {pending:,} photos stay pending.", file=sys.stderr)
+        return 1
+    if pending <= sample:  # the sample is the whole run: too small to need an estimate
+        scanner.scan_stage_b(conn, summary, model=args.model, provider=provider, **scope)
+        return 0
+    print(f"  measuring on {sample} photos before asking you to go on ...")
+    attempted: set[int] = set()
+    scanner.scan_stage_b(conn, summary, model=args.model, provider=provider, limit=sample,
+                         attempted=attempted, **scope)
+    latencies = db.recent_tagging_seconds(conn, args.model, summary.tagged)
+    if not latencies:
+        print("error: none of the first photos could be tagged, so there is no estimate; see the log "
+              "and the error column, then run again (--retry-errors)", file=sys.stderr)
+        return 1
+    remaining = scanner.count_pending(conn, skip_ids=attempted, **scope)
+    if remaining == 0:
+        return 0
+    plan = estimate.build_plan(provider, args.model, remaining, latencies, summary.tokens_in, summary.tokens_out,
+                               provider.usage_calls)
+    print("Before the rest:")
+    for line in plan.lines():
+        print(line)
+    logger.info("tagging plan: %s", " | ".join(line.strip() for line in plan.lines()))
+    if not _confirm(plan, args.yes):
+        print(f"  stopped: {remaining:,} photos stay pending and resume on the next scan.", file=sys.stderr)
+        return 1
+    started = time.monotonic()
+    scanner.scan_stage_b(conn, summary, model=args.model, provider=provider, skip_ids=attempted, **scope)
+    actual = time.monotonic() - started
+    if plan.total_seconds > 0:
+        print(f"  estimated about {estimate.format_duration(plan.total_seconds)}, took "
+              f"{estimate.format_duration(actual)} ({(actual / plan.total_seconds - 1) * 100:+.0f}%)")
+    return 0
+
+
+def _ask(question: str) -> bool | None:
+    """True/False from the user, or None when nobody can answer (no terminal)."""
+    if not sys.stdin.isatty():
+        return None
+    try:
+        return input(question).strip().lower() in ("y", "yes")
+    except (EOFError, KeyboardInterrupt):
+        return False
+
+
+def _confirm_remote_start(provider, pending: int, first: int, assume_yes: bool) -> bool:
+    """Before anything is sent to a remote service: which service, how many photos, and a yes."""
+    if assume_yes:
+        return True
+    answer = _ask(f"{first:,} of the {pending:,} photos will be sent now to {provider.describe()} "
+                  "to measure speed and cost; nothing more until you have seen them. Continue? [y/N] ")
+    if answer is None:
+        print("error: this sends photos to a remote service and nobody can confirm it here; "
+              "run it in a terminal or add --yes", file=sys.stderr)
+        return False
+    return answer
+
+
+def _confirm(plan, assume_yes: bool) -> bool:
+    if assume_yes:
+        return True
+    answer = _ask("Continue? [y/N] ")
+    if answer is None:  # a script: the summary is printed and logged; a local model needs no permission
+        return not plan.remote
+    return answer
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
@@ -26,7 +107,10 @@ def cmd_scan(args: argparse.Namespace) -> int:
     with db.open_db(db_path) as conn:
         if not args.no_scan:
             print(f"Scanning {folder} ...")
-            scanner.scan_stage_a(conn, folder, summary, skip_raw=getattr(args, "skip_raw", False))
+            scanner.scan_stage_a(
+                conn, folder, summary, skip_raw=getattr(args, "skip_raw", False),
+                exclude=[*config.SCAN_EXCLUDE, *(args.exclude or [])],
+            )
             print(
             f"  {summary.scanned} files seen: "
             f"{summary.added} added, {summary.updated} updated, "
@@ -41,10 +125,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
             where = f" through {config.PROVIDER_URL}" if config.PROVIDER_KIND == "openai" else ""
             print(f"Tagging with {args.model}{where} ...")
             try:
-                scanner.scan_stage_b(
-                    conn, summary, model=args.model, retry_errors=args.retry_errors,
-                    folder=folder,
-                )
+                code = _tag_with_summary(conn, summary, args, folder)
             except vision.VisionUnavailable as exc:
                 print(f"error: tagging aborted: {exc}", file=sys.stderr)
                 print(
@@ -53,15 +134,21 @@ def cmd_scan(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
                 return 1
-            avg = summary.tag_seconds / summary.tagged if summary.tagged else 0
+            if code:
+                return code
+            avg = summary.tag_wall_seconds / summary.tagged if summary.tagged else 0
             print(
                 f"  {summary.tagged} tagged, {summary.tag_errors} errors "
-                f"({summary.tag_seconds:.1f}s total, {avg:.1f}s/image average)"
+                f"({summary.tag_wall_seconds:.1f}s total, {avg:.1f}s/image average)"
             )
 
         if args.prune:
-            removed = scanner.prune(conn, folder=folder)
-            print(f"Pruned {len(removed)} missing files under {folder}")
+            exclude = [*config.SCAN_EXCLUDE, *(args.exclude or [])]
+            if scanner.prune(conn, folder=folder, exclude=exclude, dry_run=True):
+                backup = _backup_catalog(conn, db_path)  # a file on an unplugged disk looks "missing"
+                print(f"Catalog backed up to {backup}")
+            removed = scanner.prune(conn, folder=folder, exclude=exclude)
+            print(f"Pruned {len(removed)} missing or excluded files under {folder}")
 
     elapsed = time.monotonic() - t0
     print(f"Done in {elapsed:.1f}s.")
@@ -367,7 +454,15 @@ def build_parser() -> argparse.ArgumentParser:
          help="Skip the folder walk (Stage A); only run tagging on pending images",
       )
     scan_p.add_argument(
+        "--yes", action="store_true",
+        help="go on to tag the rest without asking after the time and cost are shown (needed in scripts for a remote provider)",
+    )
+    scan_p.add_argument(
         "--retry-errors", action="store_true", help="Also retry previously failed images"
+    )
+    scan_p.add_argument(
+        "--exclude", action="append", metavar="PATTERN",
+        help="leave out folders or files matching PATTERN (repeatable; added to [scan] exclude in the settings file)",
     )
     scan_p.add_argument(
         "--prune",
@@ -464,6 +559,7 @@ def build_parser() -> argparse.ArgumentParser:
     setup_p = provider_sub.add_parser("setup", help="Agree to send photos to the provider in the settings file and store its key")
     setup_p.add_argument("--yes", action="store_true", help="agree without being asked (scripts)")
     setup_p.add_argument("--no-key", action="store_true", help="the server needs no key (e.g. one on your own network)")
+    provider_sub.add_parser("guide", help="A short guide to tagging through a remote service")
     forget_p = provider_sub.add_parser("forget", help="Remove the stored key and the consent for a provider")
     forget_p.add_argument("--url", help="the address to forget (default: the one in the settings file)")
     provider_p.set_defaults(func=cmd_provider)
@@ -495,13 +591,16 @@ def _forget_provider(args: argparse.Namespace) -> int:
 
 def cmd_provider(args: argparse.Namespace) -> int:
     kind, url = config.PROVIDER_KIND, config.PROVIDER_URL
+    if args.provider_command == "guide":
+        print(providers.guide())
+        return 0
     if args.provider_command == "forget":
         return _forget_provider(args)
     if kind != "openai":
         print(f"provider: Ollama at {config.OLLAMA_URL} (photos stay on your machine or network)")
         if args.provider_command != "status":
             print("nothing to do: add a [provider] table with kind = \"openai\" and a base_url to the settings file first "
-                  f"({config.profile_path()})", file=sys.stderr)
+                  f"({config.profile_path()}); `photocatalog provider guide` explains how", file=sys.stderr)
             return 1
         return 0
     if args.provider_command == "status":
@@ -512,6 +611,7 @@ def cmd_provider(args: argparse.Namespace) -> int:
         return 0
     # setup
     print(providers.disclosure(url))
+    print("  (`photocatalog provider guide` explains the steps)")
     try:
         if not args.yes and input("Type 'yes' to agree and send photos there: ").strip().lower() != "yes":
             print("not agreed; nothing was stored", file=sys.stderr)

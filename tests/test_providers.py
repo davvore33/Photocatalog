@@ -318,11 +318,13 @@ def test_an_account_out_of_credit_stops_the_run_instead_of_failing_every_photo(p
 def test_a_plain_rate_limit_waits_as_long_as_the_server_asks(photo):
     reply = _reply(429, text="slow down")
     reply.headers = {"Retry-After": "7"}
+    provider = providers.OpenAIProvider(URL)
     with patch("photocatalog.providers.requests.post", return_value=reply), \
             patch("photocatalog.providers.time.sleep") as sleep:
         with pytest.raises(vision.VisionError):
-            vision.generate_tags(photo, provider=providers.OpenAIProvider(URL))
-    assert sleep.call_args_list[0].args == (7.0,)
+            vision.generate_tags(photo, provider=provider)
+    waits = [call.args[0] for call in sleep.call_args_list]
+    assert any(6.0 < w <= 7.0 for w in waits)  # a retry waited out the Retry-After (besides the usual back-off)
 
 
 @pytest.mark.parametrize("status", [301, 307, 308])

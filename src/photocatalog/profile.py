@@ -3,6 +3,7 @@
 Everything has a default, so the file is optional. A typo in it is an error with a message, never
 silently ignored: a misspelled key that did nothing would look like a bug in the program.
 """
+import math
 import re
 from pathlib import Path
 
@@ -31,7 +32,12 @@ _SCHEMA = {
         "language": str,
         "prompt": str,
     },
-    "provider": {"kind": str, "base_url": str, "structured_output": str},
+    "provider": {
+        "kind": str, "base_url": str, "structured_output": str,
+        "concurrency": int, "requests_per_minute": int,
+        "price_input_per_million": float, "price_output_per_million": float, "currency": str,
+    },
+    "scan": {"exclude": list},
     "tags": {"aliases": dict},
     "dates": {"sources": list, "filename_patterns": list, "cameras": dict},
 }
@@ -48,6 +54,8 @@ def _check(table: dict, schema: dict, where: str) -> None:
             if not isinstance(value, dict):
                 raise ProfileError(f"{label!r} must be a table ([{label}]), not a single value")
             _check(value, expected, label + ".")
+        elif expected is float and isinstance(value, (int, float)) and not isinstance(value, bool):
+            continue  # TOML writes 3 for 3.0
         elif isinstance(value, bool) or not isinstance(value, expected):
             raise ProfileError(f"{label!r} must be a {expected.__name__}, got {type(value).__name__}")
 
@@ -62,12 +70,20 @@ def _check_strings(values: dict | list, label: str, *, pairs: bool) -> None:
 def _check_provider(table: dict) -> None:
     from .providers import STRUCTURED_MODES
 
+    if not 1 <= table.get("concurrency", 1) <= config.MAX_CONCURRENCY:
+        raise ProfileError(f"provider.concurrency must be between 1 and {config.MAX_CONCURRENCY}")
+    if table.get("requests_per_minute", 1) < 1:
+        raise ProfileError("provider.requests_per_minute must be at least 1")
+    for key in ("price_input_per_million", "price_output_per_million"):
+        if not math.isfinite(table.get(key, 0)) or table.get(key, 0) < 0:
+            raise ProfileError(f"provider.{key} must be a number, zero or more")
     kind = table.get("kind", "ollama")
     if kind not in ("ollama", "openai"):
         raise ProfileError(f"provider.kind is {kind!r}; it can be 'ollama' or 'openai'")
-    if kind == "ollama" and ("base_url" in table or "structured_output" in table):
-        raise ProfileError("provider.base_url and structured_output are for kind = 'openai'; "
-                           "Ollama's address is tagging.ollama_url")
+    only_openai = ("base_url", "structured_output", "currency", "price_input_per_million", "price_output_per_million")
+    if kind == "ollama" and any(key in table for key in only_openai):
+        raise ProfileError("provider.base_url, structured_output and the prices are for kind = 'openai'; "
+                           "Ollama's address is tagging.ollama_url and it has no price")
     if kind == "openai":
         url = table.get("base_url", "")
         if not url.startswith(("http://", "https://")):
@@ -103,6 +119,9 @@ def load(path: Path | None = None) -> dict:
             if data["language"] not in TRANSLATIONS:
                 raise ProfileError(f"'language' is {data['language']!r}; the interface is available in {', '.join(TRANSLATIONS)}")
         _check_provider(data.get("provider", {}))
+        _check_strings(data.get("scan", {}).get("exclude", []), "scan.exclude", pairs=False)
+        if any(not p.strip().strip("/\\") for p in data.get("scan", {}).get("exclude", [])):
+            raise ProfileError("scan.exclude has an empty pattern, which would leave out everything")
         if "sources" in data.get("dates", {}) and not data["dates"]["sources"]:
             raise ProfileError("'dates.sources' is empty; list at least one source, or leave the setting out")
         _check_strings(data.get("tags", {}).get("aliases", {}), "tags.aliases", pairs=True)
@@ -154,6 +173,18 @@ def apply(profile: dict) -> None:
         config.PROVIDER_URL = provider["base_url"].strip().rstrip("/")
     if "structured_output" in provider:
         config.PROVIDER_STRUCTURED = provider["structured_output"]
+    if "concurrency" in provider:
+        config.PROVIDER_CONCURRENCY = provider["concurrency"]
+    if "requests_per_minute" in provider:
+        config.PROVIDER_RPM = provider["requests_per_minute"]
+    if "price_input_per_million" in provider:
+        config.PROVIDER_PRICE_IN = float(provider["price_input_per_million"])
+    if "price_output_per_million" in provider:
+        config.PROVIDER_PRICE_OUT = float(provider["price_output_per_million"])
+    if "currency" in provider:
+        config.PROVIDER_CURRENCY = provider["currency"].strip()
+    if "exclude" in profile.get("scan", {}):
+        config.SCAN_EXCLUDE = list(profile["scan"]["exclude"])
     if "aliases" in profile.get("tags", {}):
         # tags are stored normalized (lowercase, single spaces), so the synonym table must match them
         config.TAG_ALIASES = {normalize_name(a): normalize_name(c) for a, c in profile["tags"]["aliases"].items()}

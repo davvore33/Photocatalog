@@ -1,10 +1,13 @@
+import functools
 import json
 import logging
 import os
+import re
 import sqlite3
 import threading
 import time
 import unicodedata
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,18 +34,67 @@ class ScanSummary:
     skipped: list[str] = field(default_factory=list)
     tagged: int = 0
     tag_errors: int = 0
-    tag_seconds: float = 0.0
+    tag_seconds: float = 0.0  # the sum of every photo's own time
+    tag_wall_seconds: float = 0.0  # the time stage B took (less than the sum when photos run in parallel)
+    tokens_in: int = 0  # what the provider reported using (0 when it does not say)
+    tokens_out: int = 0
 
 
-def iter_image_files(folder: Path, skip_raw: bool = False):
-    for path in sorted(folder.rglob("*")):
-        suffix = path.suffix.lower()
-        if skip_raw and suffix in raw_extract.RAW_EXTENSIONS:
+@functools.lru_cache(maxsize=256)
+def _pattern_regex(pattern: str) -> re.Pattern:
+    """``*`` and ``?`` are the only wildcards; ``[`` and everything else is a literal character."""
+    return re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern))
+
+
+def _fold(text: str) -> str:
+    """Same name however it is spelled: composed or decomposed accents, any case."""
+    return unicodedata.normalize("NFC", text).casefold()
+
+
+def is_excluded(relative: str, patterns) -> bool:
+    """Is this path, relative to the scanned folder and written with '/', excluded?
+
+    A pattern without a '/' matches the name of any folder or file on the way (``@eaDir``, ``*.tmp``);
+    one with a '/' matches the path from the scanned folder (``Exports/web*``), and so everything
+    below it. Matching ignores case and how accents are composed. ``*`` and ``?`` are the only
+    wildcards (a ``[`` is just a bracket)."""
+    parts = [_fold(p) for p in relative.replace("\\", "/").strip("/").split("/")]
+    for pattern in patterns:
+        pattern = _fold(pattern.replace("\\", "/").strip("/"))
+        if not pattern:
             continue
-        if suffix not in config.SUPPORTED_EXTENSIONS:
-            continue
-        if path.is_file():
-            yield path
+        regex = _pattern_regex(pattern)
+        if "/" in pattern:
+            if any(regex.fullmatch("/".join(parts[:i])) for i in range(1, len(parts) + 1)):
+                return True
+        elif any(regex.fullmatch(part) for part in parts):
+            return True
+    return False
+
+
+def iter_image_files(folder: Path, skip_raw: bool = False, exclude=None):
+    """Image files under ``folder``, in path order. Excluded folders are not entered at all (a NAS's
+    system folders can hold more files than the photos). ``exclude`` defaults to the profile's."""
+    patterns = list(config.SCAN_EXCLUDE if exclude is None else exclude)
+    found = []
+    for current, dirs, names in os.walk(folder):
+        here = Path(current)
+        relative = here.relative_to(folder).as_posix()
+        prefix = "" if relative == "." else relative + "/"
+        if patterns:
+            dirs[:] = [d for d in dirs if not is_excluded(prefix + d, patterns)]
+        for name in names:
+            path = here / name
+            suffix = path.suffix.lower()
+            if skip_raw and suffix in raw_extract.RAW_EXTENSIONS:
+                continue
+            if suffix not in config.SUPPORTED_EXTENSIONS:
+                continue
+            if patterns and is_excluded(prefix + name, patterns):
+                continue
+            if path.is_file():
+                found.append(path)
+    yield from sorted(found)
 
 
 def _format_duration(seconds: float) -> str:
@@ -188,14 +240,16 @@ def scan_stage_a(
     summary: ScanSummary,
     cancel_event: threading.Event | None = None,
     skip_raw: bool = False,
+    exclude=None,
 ) -> bool:
     """Walk the folder, dedupe by hash, and populate everything that needs no network.
+    ``exclude``: patterns for folders and files to leave out (see ``is_excluded``); default the profile's.
 
     Returns False if cancel_event was set before the walk finished, True otherwise.
     """
     logger.info("scan stage A starting: folder=%s", folder)
     t0 = time.monotonic()
-    files = list(iter_image_files(folder, skip_raw=skip_raw))
+    files = list(iter_image_files(folder, skip_raw=skip_raw, exclude=exclude))
     total = len(files)
     logger.info("scan stage A: found %d image files", total)
     last_progress = time.monotonic()
@@ -333,6 +387,40 @@ def scan_stage_a(
     return True
 
 
+def _pending_rows(conn, retry_errors: bool, folder: Path | None, exclude=None, skip_ids=()):
+    rows = db.images_by_status(conn, ["pending"] + (["error"] if retry_errors else []))
+    if skip_ids:
+        rows = [r for r in rows if r["id"] not in skip_ids]
+    if folder is not None:
+        root = folder.resolve()
+        before = len(rows)
+        rows = [r for r in rows if _is_under(r["path"], root)]
+        logger.info("scan stage B: folder filter %s kept %d/%d rows", folder, len(rows), before)
+        patterns = list(config.SCAN_EXCLUDE if exclude is None else exclude)
+        if patterns:  # catalogued before the pattern existed: never tagged (or paid for), left pending
+            kept = [r for r in rows if not is_excluded(Path(r["path"]).relative_to(root).as_posix(), patterns)]
+            if len(kept) < len(rows):
+                logger.info("scan stage B: %d rows are excluded by the scan patterns and are not tagged",
+                            len(rows) - len(kept))
+            rows = kept
+    return rows
+
+
+def count_pending(conn, retry_errors: bool = False, folder: Path | None = None, exclude=None, skip_ids=()) -> int:
+    """How many photos stage B would tag now (for the pre-run summary)."""
+    return len(_pending_rows(conn, retry_errors, folder, exclude, skip_ids))
+
+
+def _tag_in_worker(path: Path, model: str, provider):
+    """The part of tagging that needs no database: safe to run on a worker thread."""
+    start = time.monotonic()
+    try:
+        tags, raw = vision.generate_tags(path, model=model, provider=provider)
+    except BaseException as exc:  # handed back to the main thread, which owns the connection
+        return None, None, time.monotonic() - start, exc
+    return tags, raw, time.monotonic() - start, None
+
+
 def scan_stage_b(
     conn: sqlite3.Connection,
     summary: ScanSummary,
@@ -340,118 +428,149 @@ def scan_stage_b(
     retry_errors: bool = False,
     cancel_event: threading.Event | None = None,
     folder: Path | None = None,
+    provider=None,
+    limit: int | None = None,
+    exclude=None,
+    skip_ids=(),
+    attempted: set | None = None,
 ) -> bool:
     """Tag every pending (and optionally errored) image through the configured provider.
 
     If `folder` is given, rows whose `path` is not under `folder` are skipped
     without being marked done or error. This keeps a folder-scoped run from
-    accidentally tagging stale DB rows that live elsewhere on disk.
+    accidentally tagging stale DB rows that live elsewhere on disk. ``limit`` stops after that many
+    photos (the sample that measures speed before the user is asked to go on). ``provider`` defaults
+    to the profile's; pass one to keep its token counters across calls. Photos under ``folder`` that
+    ``exclude`` (default the profile's patterns) leaves out are not tagged. ``skip_ids`` are left
+    alone and ``attempted`` collects the ids this call tried, so a later call does not repeat them.
 
-    Returns False if cancel_event was set before tagging finished, True otherwise.
-    Raises vision.VisionUnavailable if the provider can't be reached, refuses the key or doesn't have the model.
+    ``config.PROVIDER_CONCURRENCY`` photos are in flight at once (1: strictly one after the other).
+    Only the main thread touches the database. Returns False if cancel_event was set before tagging
+    finished, True otherwise. Raises vision.VisionUnavailable if the provider can't be reached,
+    refuses the key or doesn't have the model; photos already in flight are finished and saved first.
     """
-    statuses = ["pending"] + (["error"] if retry_errors else [])
-    rows = db.images_by_status(conn, statuses)
-
-    if folder is not None:
-        root = folder.resolve()
-        before = len(rows)
-        rows = [r for r in rows if _is_under(r["path"], root)]
-        logger.info(
-            "scan stage B: folder filter %s kept %d/%d rows",
-            folder,
-            len(rows),
-            before,
-        )
+    rows = _pending_rows(conn, retry_errors, folder, exclude, skip_ids)
+    if limit is not None:
+        rows = rows[:limit]
 
     model = model or config.DEFAULT_VISION_MODEL
-    provider = providers.default_provider() if rows else None  # once per run: it reads the consent and the key
-    logger.info("scan stage B starting: model=%s images_to_tag=%d", model, len(rows))
+    if provider is None and rows:
+        provider = providers.default_provider()  # once per run: it reads the consent and the key
+    workers = max(1, min(config.PROVIDER_CONCURRENCY, config.MAX_CONCURRENCY, len(rows) or 1))
+    logger.info("scan stage B starting: model=%s images_to_tag=%d workers=%d", model, len(rows), workers)
     t0 = time.monotonic()
-
+    tokens_before = (getattr(provider, "tokens_in", 0), getattr(provider, "tokens_out", 0))
     total = len(rows)
-    for done, row in enumerate(rows, 1):
-        if cancel_event is not None and cancel_event.is_set():
-            return False
-        path = Path(row["path"])
-        if not path.exists():
-            logger.warning("[%d/%d] skipping %s: file no longer exists", done, total, path)
-            summary.skipped.append(str(path))
-            continue
+    state = {"cancelled": False, "unavailable": None}
 
-        tag_start = time.monotonic()
-        try:
-            tags, raw = vision.generate_tags(path, model=model, provider=provider)
-        except vision.VisionUnavailable as exc:
+    def record(done: int, row, path: Path, outcome) -> None:
+        tags, raw, elapsed, error = outcome
+        if error is None:
+            db.record_tagging_event(conn, model, elapsed, True, _now())
+            logger.info(
+                "[%d/%d] tagged %s in %.1fs (ETA %s, model=%s): %s",
+                done, total, path.name, elapsed, _eta(done, total, t0), model, ", ".join(tags),
+            )
+            db.set_tags(conn, row["id"], tags)
+            db.update_image(conn, row["id"], {
+                "tags_status": "done", "vision_model": model, "vision_raw_response": raw,
+                "error_message": None, "updated_at": _now(),
+            })
+            summary.tagged += 1
+            summary.tag_seconds += elapsed
+        elif isinstance(error, vision.VisionUnavailable):
             # Not this image's fault: leave it pending rather than marking the whole
             # catalog as errored, and stop instead of failing every remaining image.
-            logger.error("tagging aborted, vision backend unavailable (model=%s): %s", model, exc)
-            raise
-        except (OSError, vision.VisionError) as exc:
-            elapsed = time.monotonic() - tag_start
+            logger.error("tagging aborted, vision backend unavailable (model=%s): %s", model, error)
+            state["unavailable"] = state["unavailable"] or error
+        elif isinstance(error, (OSError, vision.VisionError)):
             db.record_tagging_event(conn, model, elapsed, False, _now())
             logger.warning(
                 "[%d/%d] tagging failed for %s after %.1fs (ETA %s, model=%s): %s",
-                done, total, path, elapsed, _eta(done, total, t0), model, exc,
+                done, total, path, elapsed, _eta(done, total, t0), model, error,
             )
-            db.update_image(
-                conn,
-                row["id"],
-                {
-                    "tags_status": "error",
-                    "vision_model": model,
-                    "error_message": str(exc),
-                    "updated_at": _now(),
-                },
-            )
+            db.update_image(conn, row["id"], {
+                "tags_status": "error", "vision_model": model,
+                "error_message": str(error), "updated_at": _now(),
+            })
             summary.tag_errors += 1
-            continue
+        else:
+            raise error  # a bug, not a tagging failure: do not hide it
 
-        elapsed = time.monotonic() - tag_start
-        db.record_tagging_event(conn, model, elapsed, True, _now())
-        logger.info(
-            "[%d/%d] tagged %s in %.1fs (ETA %s, model=%s): %s",
-            done, total, path.name, elapsed, _eta(done, total, t0), model, ", ".join(tags),
-        )
+    def next_row(rows_iter):
+        """The next photo whose file still exists (the others are counted as skipped), or None."""
+        for done, row in rows_iter:
+            if cancel_event is not None and cancel_event.is_set():
+                state["cancelled"] = True
+                return None
+            path = Path(row["path"])
+            if path.exists():
+                if attempted is not None:
+                    attempted.add(row["id"])
+                return done, row, path
+            logger.warning("[%d/%d] skipping %s: file no longer exists", done, total, path)
+            summary.skipped.append(str(path))
+        return None
 
-        db.set_tags(conn, row["id"], tags)
-        db.update_image(
-            conn,
-            row["id"],
-            {
-                "tags_status": "done",
-                "vision_model": model,
-                "vision_raw_response": raw,
-                "error_message": None,
-                "updated_at": _now(),
-            },
-        )
-        summary.tagged += 1
-        summary.tag_seconds += elapsed
+    rows_iter = iter(enumerate(rows, 1))
+    if workers == 1:
+        while state["unavailable"] is None:
+            nxt = next_row(rows_iter)
+            if nxt is None:
+                break
+            done, row, path = nxt
+            record(done, row, path, _tag_in_worker(path, model, provider))
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            running = {}
+            while True:
+                while len(running) < workers and state["unavailable"] is None and not state["cancelled"]:
+                    nxt = next_row(rows_iter)
+                    if nxt is None:
+                        break
+                    done, row, path = nxt
+                    running[pool.submit(_tag_in_worker, path, model, provider)] = (done, row, path)
+                if not running:
+                    break
+                finished, _ = wait(running, return_when=FIRST_COMPLETED)
+                for future in finished:
+                    done, row, path = running.pop(future)
+                    record(done, row, path, future.result())
 
+    summary.tag_wall_seconds += time.monotonic() - t0
+    summary.tokens_in += getattr(provider, "tokens_in", 0) - tokens_before[0]
+    summary.tokens_out += getattr(provider, "tokens_out", 0) - tokens_before[1]
+    if state["unavailable"] is not None:
+        raise state["unavailable"]
     logger.info(
-         "scan stage B finished in %.1fs: model=%s tagged=%d errors=%d skipped=%d",
-        time.monotonic() - t0,
-        model,
-        summary.tagged,
-        summary.tag_errors,
-        len(summary.skipped),
-     )
-    return True
+        "scan stage B finished in %.1fs: model=%s tagged=%d errors=%d skipped=%d",
+        time.monotonic() - t0, model, summary.tagged, summary.tag_errors, len(summary.skipped),
+    )
+    return not state["cancelled"]
 
 
-def prune(conn: sqlite3.Connection, folder: Path | None = None) -> list[str]:
+def prune(
+    conn: sqlite3.Connection, folder: Path | None = None, exclude=None, dry_run: bool = False
+) -> list[str]:
     """Remove catalog entries whose source file no longer exists. Returns removed paths.
 
     If `folder` is given, only entries under it are considered, so pruning after a
-    folder-scoped scan can't wipe photos that live on an unmounted volume.
+    folder-scoped scan can't wipe photos that live on an unmounted volume. With a folder, entries
+    that its exclusion patterns (``exclude``, default the profile's) now leave out go too: that is how
+    files catalogued before a pattern was written get cleaned up. Without a folder there is no
+    "relative to" to match against, so only missing files are removed. ``dry_run`` only lists them.
     """
     root = folder.resolve() if folder is not None else None
+    patterns = list(config.SCAN_EXCLUDE if exclude is None else exclude) if root is not None else []
     removed = []
     for row in conn.execute("SELECT id, path, file_hash FROM images").fetchall():
         if root is not None and not _is_under(row["path"], root):
             continue
-        if not Path(row["path"]).exists():
+        excluded = bool(patterns) and is_excluded(Path(row["path"]).relative_to(root).as_posix(), patterns)
+        if excluded or not Path(row["path"]).exists():
+            if dry_run:
+                removed.append(row["path"])
+                continue
             db.delete_image(conn, row["id"])
             _drop_thumbnail_if_unused(conn, row["file_hash"])
             removed.append(row["path"])

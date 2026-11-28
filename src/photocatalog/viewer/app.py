@@ -588,7 +588,10 @@ def create_app(db_path: Path) -> Flask:
         if not folder.is_dir():
             return redirect(url_for("scan_page", path=folder_str, error="notfound"))
 
-        started = jobs.start_scan(app.config["DB_PATH"], folder, model)
+        try:
+            started = jobs.start_scan(app.config["DB_PATH"], folder, model)
+        except jobs.NeedsTerminal:
+            return redirect(url_for("scan_page", path=folder_str, error="remote"))
         if not started:
             return redirect(url_for("scan_page", path=folder_str, error="busy"))
 
