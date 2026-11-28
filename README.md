@@ -119,14 +119,36 @@ By default photos are tagged by Ollama, on your machine or another computer of y
 kind = "openai"
 base_url = "https://api.openai.com/v1"
 # structured_output = "json_object"   # or "none", for servers that reject the default "json_schema"
+# concurrency = 4                      # photos in flight at once (default 1)
+# requests_per_minute = 60             # stay under the service's limit
+# price_input_per_million = 0.15       # what the service charges, so the cost is shown before a run
+# price_output_per_million = 0.60
+# currency = "EUR"                     # only a label
 
 [tagging]
 model = "gpt-4o-mini"    # the model name that service knows
 ```
 
-then run `photocatalog provider setup`. It says in plain words what is sent (the photo shrunk to at most 896 px and re-encoded, plus the tagging instructions; never the file name or folder, EXIF or GPS), asks you to agree, and stores the API key in the system keyring: never in the settings file or in a log. Agreeing is recorded for that address only, and until you do, nothing is sent. Where the system has no keyring, storing a key is refused (nothing is written in plain text); set `PHOTOCATALOG_API_KEY` in the environment instead. A server on your own network that needs no key: `photocatalog provider setup --no-key`. `photocatalog provider status` shows what is in use; `photocatalog provider forget [--url ADDRESS]` removes the key and the agreement. `setup --yes` agrees without asking and never prompts for a key (use the environment variable). A key stored for an address wins over the environment variable. Plain `http://` is accepted only for your own machine or network, and redirects are never followed, so photos go only to the address you agreed to. If the account runs out of credit the run stops and the remaining photos stay pending. The service sets its own rules for what it keeps and what it charges: read them before agreeing.
+then run `photocatalog provider setup`. It says in plain words what is sent (the photo shrunk to at most 896 px and re-encoded, plus the tagging instructions; never the file name or folder, EXIF or GPS), asks you to agree, and stores the API key in the system keyring: never in the settings file or in a log. Agreeing is recorded for that address only, and until you do, nothing is sent. Where the system has no keyring, storing a key is refused (nothing is written in plain text); set `PHOTOCATALOG_API_KEY` in the environment instead. A server on your own network that needs no key: `photocatalog provider setup --no-key`. `photocatalog provider guide` is a short, service-agnostic walk through these steps. `photocatalog provider status` shows what is in use; `photocatalog provider forget [--url ADDRESS]` removes the key and the agreement. `setup --yes` agrees without asking and never prompts for a key (use the environment variable). A key stored for an address wins over the environment variable. Plain `http://` is accepted only for your own machine or network, and redirects are never followed, so photos go only to the address you agreed to. If the account runs out of credit the run stops and the remaining photos stay pending. The service sets its own rules for what it keeps and what it charges: read them before agreeing.
 
 Excluded folders are not even entered, which matters on a NAS whose system folders hold thousands of thumbnails. Photos catalogued before you wrote a pattern stay until `photocatalog scan FOLDER --prune`, which now removes missing **and** excluded entries under that folder (after backing the catalog up).
+
+### Time and cost before tagging
+
+`photocatalog scan FOLDER` tags the first 3 photos, then tells you what the rest will take and cost, and asks before going on:
+
+```
+Before the rest:
+  provider:   OpenAI-compatible server at https://… (photos are sent there)
+  model:      …
+  photos:     1,234 still to tag
+  speed:      4.2 s per photo, measured on 3 photos just tagged
+  total time: about 1h26m
+  cost:       about 1.84 USD (1,100 in + 60 out tokens per photo on average)
+Continue? [y/N]
+```
+
+The speed is measured on this machine with this provider (the median of the 3, so a model loading into memory does not inflate it); the cost is the tokens the service reports times the price you entered, and it says "unknown" if you entered none. When it finishes it prints the real time next to the estimate. In a script, a local model starts without asking; a remote service needs `--yes`. Tagging started from the browser is refused for a remote service until the browser has this screen: use the terminal.
 
 ### Multi-tag filtering and CSV export
 

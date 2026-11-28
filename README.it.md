@@ -119,14 +119,36 @@ Di default le foto sono taggate da Ollama, sul tuo computer o su un altro tuo, e
 kind = "openai"
 base_url = "https://api.openai.com/v1"
 # structured_output = "json_object"   # oppure "none", per i server che rifiutano il "json_schema" di default
+# concurrency = 4                      # foto in elaborazione insieme (default 1)
+# requests_per_minute = 60             # per restare sotto il limite del servizio
+# price_input_per_million = 0.15       # quanto costa il servizio, per mostrare il costo prima della run
+# price_output_per_million = 0.60
+# currency = "EUR"                     # solo un'etichetta
 
 [tagging]
 model = "gpt-4o-mini"    # il nome del modello che quel servizio conosce
 ```
 
-poi esegui `photocatalog provider setup`. Dice in parole semplici cosa viene inviato (la foto ridotta a 896 px al massimo e ricodificata, più le istruzioni di tagging; mai nome o cartella del file, EXIF o GPS), ti chiede di acconsentire e salva la chiave API nel portachiavi del sistema: mai nel file delle impostazioni né in un log. Il consenso vale solo per quell'indirizzo e, finché non lo dai, non viene inviato nulla. Dove il sistema non ha un portachiavi, salvare la chiave viene rifiutato (niente in chiaro); imposta invece `PHOTOCATALOG_API_KEY` nell'ambiente. Per un server sulla tua rete che non vuole chiave: `photocatalog provider setup --no-key`. `photocatalog provider status` mostra cosa è in uso; `photocatalog provider forget [--url INDIRIZZO]` toglie chiave e consenso. `setup --yes` acconsente senza chiedere e non chiede mai la chiave (usa la variabile d'ambiente). Una chiave salvata per un indirizzo vince sulla variabile d'ambiente. `http://` semplice è accettato solo per il tuo computer o la tua rete, e i reindirizzamenti non vengono mai seguiti: le foto vanno solo all'indirizzo acconsentito. Se il credito dell'account finisce la run si ferma e le foto rimaste restano in attesa. Il servizio decide da sé cosa conserva e quanto costa: leggi le sue regole prima di acconsentire.
+poi esegui `photocatalog provider setup`. Dice in parole semplici cosa viene inviato (la foto ridotta a 896 px al massimo e ricodificata, più le istruzioni di tagging; mai nome o cartella del file, EXIF o GPS), ti chiede di acconsentire e salva la chiave API nel portachiavi del sistema: mai nel file delle impostazioni né in un log. Il consenso vale solo per quell'indirizzo e, finché non lo dai, non viene inviato nulla. Dove il sistema non ha un portachiavi, salvare la chiave viene rifiutato (niente in chiaro); imposta invece `PHOTOCATALOG_API_KEY` nell'ambiente. Per un server sulla tua rete che non vuole chiave: `photocatalog provider setup --no-key`. `photocatalog provider guide` è una guida breve e indipendente dal servizio con questi passi. `photocatalog provider status` mostra cosa è in uso; `photocatalog provider forget [--url INDIRIZZO]` toglie chiave e consenso. `setup --yes` acconsente senza chiedere e non chiede mai la chiave (usa la variabile d'ambiente). Una chiave salvata per un indirizzo vince sulla variabile d'ambiente. `http://` semplice è accettato solo per il tuo computer o la tua rete, e i reindirizzamenti non vengono mai seguiti: le foto vanno solo all'indirizzo acconsentito. Se il credito dell'account finisce la run si ferma e le foto rimaste restano in attesa. Il servizio decide da sé cosa conserva e quanto costa: leggi le sue regole prima di acconsentire.
 
 Le cartelle escluse non vengono nemmeno aperte, il che conta su un NAS le cui cartelle di sistema contengono migliaia di miniature. Le foto catalogate prima di scrivere un pattern restano finché non esegui `photocatalog scan CARTELLA --prune`, che ora rimuove le voci mancanti **e** quelle escluse sotto quella cartella (dopo aver salvato una copia del catalogo).
+
+### Tempo e costo prima del tagging
+
+`photocatalog scan CARTELLA` tagga le prime 3 foto, poi ti dice quanto richiederà e costerà il resto e chiede conferma prima di proseguire:
+
+```
+Before the rest:
+  provider:   OpenAI-compatible server at https://… (photos are sent there)
+  model:      …
+  photos:     1,234 still to tag
+  speed:      4.2 s per photo, measured on 3 photos just tagged
+  total time: about 1h26m
+  cost:       about 1.84 USD (1,100 in + 60 out tokens per photo on average)
+Continue? [y/N]
+```
+
+La velocità è misurata su questo computer con questo provider (la mediana delle 3, così un modello che si sta caricando in memoria non gonfia la stima); il costo è dato dai token che il servizio dichiara per il prezzo che hai inserito, e dice «unknown» se non ne hai inserito uno. A fine run stampa il tempo reale accanto alla stima. In uno script un modello locale parte senza chiedere; un servizio remoto richiede `--yes`. Il tagging avviato dal browser è rifiutato per un servizio remoto finché il browser non ha questa schermata: usa il terminale.
 
 ### Filtro multi-tag ed export CSV
 

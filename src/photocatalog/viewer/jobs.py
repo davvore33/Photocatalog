@@ -49,8 +49,15 @@ def get_status() -> dict:
         }
 
 
+class NeedsTerminal(Exception):
+    """Tagging through a remote provider must be started where its time and cost can be shown and
+    confirmed (FR-22). The browser has no such screen yet, so it does not start one."""
+
+
 def start_scan(db_path: Path, folder: Path, model: str) -> bool:
     """Kick off a scan in a background thread. Returns False if one is already running."""
+    if config.PROVIDER_KIND != "ollama":
+        raise NeedsTerminal()
     with _lock:
         if _state["status"] == "running":
             return False

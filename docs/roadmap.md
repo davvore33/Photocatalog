@@ -63,7 +63,7 @@ Goal: change schema and settings safely, and stop the author's setup from living
 
 Goal: tagging works with local, remote-machine and remote-API models, with the user informed of time, cost and data.
 
-**Status:** in progress. Done: the provider interface with Ollama behind it (`providers.py`, no change in behavior); an OpenAI-compatible provider; API key in the OS keyring (FR-23); consent when the provider is added (FR-21, `photocatalog provider setup`). To do: time and cost estimate before a run (FR-22), in-app guide (FR-25), per-provider concurrency and backoff (FR-24), scan exclusions (FR-32).
+**Status:** done except what is listed under *Left*. Done: the provider interface with Ollama behind it (`providers.py`, no change in behavior); an OpenAI-compatible provider; API key in the OS keyring (FR-23); consent when the provider is added (FR-21, `photocatalog provider setup`). Then: scan exclusions (FR-32); concurrency and a request limit per provider, with 429 back-off (FR-24); a measured time and cost summary before the run, confirmed by the user (FR-22); a provider-agnostic guide (FR-25). **Left:** checking the estimate against a real paid provider to fix the margin (needs a key and a few cents), the same screens in the browser (Phase 3), and FR-26 (waiting on Q-5).
 
 | Item | Reqs | Size | Notes |
 |---|---|---|---|

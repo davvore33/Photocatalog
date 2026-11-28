@@ -119,6 +119,9 @@ def generate_tags(
     last_error = None
     for attempt in range(config.VISION_MAX_RETRIES + 1):
         try:
+            limiter = getattr(provider, "limiter", None)
+            if limiter is not None:
+                limiter.wait()
             content = provider.chat(image_b64, prompt, model)
             return _parse_tags(content), content
         except VisionUnavailable:

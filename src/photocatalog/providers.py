@@ -11,6 +11,7 @@ import ipaddress
 import json
 import os
 import re
+import threading
 import time
 from datetime import datetime
 from urllib.parse import urlsplit
@@ -23,6 +24,12 @@ from . import config, keystore, vision
 
 class Provider(Protocol):
     name: str
+    remote: bool  # photos leave this machine and its network
+    tokens_in: int  # what the server reported using, summed (0 if it does not say)
+    tokens_out: int
+
+    def describe(self) -> str:
+        """One line for the user: which service photos go to."""
 
     def chat(self, image_b64: str, prompt: str, model: str) -> str:
         """One attempt: the model's reply text for this image and prompt."""
@@ -31,13 +38,52 @@ class Provider(Protocol):
         """The message for 'could not connect even after retrying'."""
 
 
-class OllamaProvider:
+class RateLimiter:
+    """At most ``per_minute`` request starts per minute, across threads."""
+
+    def __init__(self, per_minute: int):
+        self.interval = 60.0 / per_minute
+        self._lock = threading.Lock()
+        self._next = 0.0
+
+    def wait(self) -> None:
+        with self._lock:
+            now = time.monotonic()
+            start = max(now, self._next)
+            self._next = start + self.interval
+        if start > now:
+            time.sleep(start - now)
+
+
+class _Metered:
+    """What a provider reports back about its use, for the pre-run estimate (FR-22)."""
+
+    remote = False
+    limiter: RateLimiter | None = None
+
+    def __init__(self):
+        self.tokens_in = 0
+        self.tokens_out = 0
+        self._usage_lock = threading.Lock()
+
+    def _add_usage(self, tokens_in, tokens_out) -> None:
+        if isinstance(tokens_in, int) and isinstance(tokens_out, int):  # a server may not report them
+            with self._usage_lock:
+                self.tokens_in += tokens_in
+                self.tokens_out += tokens_out
+
+
+class OllamaProvider(_Metered):
     """Ollama's /api/chat, on this machine or another one."""
 
     name = "ollama"
 
     def __init__(self, url: str | None = None):
+        super().__init__()
         self.url = url or config.OLLAMA_URL
+
+    def describe(self) -> str:
+        return f"Ollama at {self.url}"
 
     def chat(self, image_b64: str, prompt: str, model: str) -> str:
         payload = {
@@ -53,7 +99,9 @@ class OllamaProvider:
                 f"Ollama answered 404: is the model {model!r} pulled? (try: ollama pull {model})"
             )
         resp.raise_for_status()
-        return resp.json()["message"]["content"]
+        body = resp.json()
+        self._add_usage(body.get("prompt_eval_count"), body.get("eval_count"))
+        return body["message"]["content"]
 
     def unreachable(self, exc: Exception) -> str:
         return f"cannot reach Ollama at {self.url} (is it running?): {exc}"
@@ -91,18 +139,23 @@ def is_cleartext_remote(base_url: str) -> bool:
     return parts.scheme == "http" and not is_private_host(parts.hostname or "")
 
 
-class OpenAIProvider:
+class OpenAIProvider(_Metered):
     """Any server speaking the OpenAI chat API: OpenAI itself, and many others (LM Studio, vLLM,
     llama.cpp, OpenRouter...). The photo is sent to ``base_url``; the key, if any, as a bearer token."""
 
     name = "openai"
+    remote = True
 
     def __init__(self, base_url: str, api_key: str | None = None, structured: str = "json_schema"):
+        super().__init__()
         base = base_url.rstrip("/")
         self.base_url = base
         self.url = base if base.endswith("/chat/completions") else base + "/chat/completions"
         self.api_key = api_key
         self.structured = structured
+
+    def describe(self) -> str:
+        return f"OpenAI-compatible server at {self.base_url}"
 
     def _response_format(self) -> dict | None:
         if self.structured == "json_schema":
@@ -158,7 +211,10 @@ class OpenAIProvider:
                 '"json_object" or "none" under [provider] in the settings file'
             )
         resp.raise_for_status()
-        content = resp.json()["choices"][0]["message"]["content"]
+        body = resp.json()
+        usage = body.get("usage") or {}
+        self._add_usage(usage.get("prompt_tokens"), usage.get("completion_tokens"))
+        content = body["choices"][0]["message"]["content"]
         if not isinstance(content, str):
             raise vision.VisionError(f"the reply has no text: {content!r}")
         return content
@@ -182,6 +238,40 @@ def disclosure(base_url: str) -> str:
         + "  Note:      the service you choose sets its own rules for what it keeps and what it charges.\n"
         "             Read them before you agree, and use a key made only for this program."
     )
+
+
+def guide() -> str:
+    """The short guide (FR-25). It names no service and no web page of any, so it cannot go stale
+    when their sites change: where to get a key is the service's own documentation."""
+    return f"""Tagging through a remote service: a short guide
+
+1. Pick a service that speaks the OpenAI chat API and accepts images. Its own documentation says
+   which models read photos, what the address (base URL) is, and what it charges.
+2. In that service's account page, create an API key made only for Photocatalog. If it lets you
+   set a spending limit on the key or the account, set one. Whoever holds the key can spend your money.
+3. In the settings file ({config.profile_path()}) add:
+
+       [provider]
+       kind = "openai"
+       base_url = "<the address from the service's documentation>"
+       price_input_per_million = 0.15     # optional: what the service charges, so the cost is shown
+       price_output_per_million = 0.60    # in the currency you pay in (currency = "EUR" is only a label)
+
+       [tagging]
+       model = "<a model name that service offers and that reads images>"
+
+4. Run `photocatalog provider setup`. It shows what is sent, asks you to agree, and takes the key
+   (typed hidden, kept in your system's keyring, never written to a file or a log).
+5. Run `photocatalog scan <folder>`. It tags {config.SAMPLE_PHOTOS} photos first, tells you how long the rest will
+   take and what it will cost, and asks before going on. `provider status` shows what is set up and
+   `provider forget` removes the key and your agreement.
+
+What is sent: each photo shrunk to at most {config.VISION_IMAGE_MAX_DIMENSION} px and re-encoded as a JPEG, plus the
+tagging instructions. Never the file name or folder, the EXIF data, the GPS position or anything else
+in your catalog.
+What Photocatalog cannot tell you: what the service keeps, for how long, or how it uses it. That is in
+its terms; read them before you agree. For work under a confidentiality agreement, use a model on
+your own machine instead."""
 
 
 def _consent_file():
@@ -236,5 +326,9 @@ def default_provider() -> Provider:
                 f"photos would be sent to {url}, and you have not agreed to that yet: "
                 "run `photocatalog provider setup`"
             )
-        return OpenAIProvider(url, keystore.get(url), config.PROVIDER_STRUCTURED)
-    return OllamaProvider()
+        provider = OpenAIProvider(url, keystore.get(url), config.PROVIDER_STRUCTURED)
+    else:
+        provider = OllamaProvider()
+    if config.PROVIDER_RPM:
+        provider.limiter = RateLimiter(config.PROVIDER_RPM)
+    return provider

@@ -323,6 +323,18 @@ def record_tagging_event(
     conn.commit()
 
 
+def recent_tagging_seconds(conn: sqlite3.Connection, model: str, n: int) -> list[float]:
+    """How long the last ``n`` successful taggings with this model took, newest first."""
+    return [
+        row[0]
+        for row in conn.execute(
+            "SELECT duration_seconds FROM tagging_events WHERE model = ? AND success = 1 "
+            "ORDER BY id DESC LIMIT ?",
+            (model, n),
+        )
+    ]
+
+
 def model_speed_stats(conn: sqlite3.Connection) -> list[dict]:
     """Per-model tagging throughput, most-used model first."""
     rows = conn.execute(
