@@ -31,6 +31,7 @@ _SCHEMA = {
         "language": str,
         "prompt": str,
     },
+    "provider": {"kind": str, "base_url": str, "structured_output": str},
     "tags": {"aliases": dict},
     "dates": {"sources": list, "filename_patterns": list, "cameras": dict},
 }
@@ -58,6 +59,28 @@ def _check_strings(values: dict | list, label: str, *, pairs: bool) -> None:
             raise ProfileError(f"{label!r} must contain only text")
 
 
+def _check_provider(table: dict) -> None:
+    from .providers import STRUCTURED_MODES
+
+    kind = table.get("kind", "ollama")
+    if kind not in ("ollama", "openai"):
+        raise ProfileError(f"provider.kind is {kind!r}; it can be 'ollama' or 'openai'")
+    if kind == "ollama" and ("base_url" in table or "structured_output" in table):
+        raise ProfileError("provider.base_url and structured_output are for kind = 'openai'; "
+                           "Ollama's address is tagging.ollama_url")
+    if kind == "openai":
+        url = table.get("base_url", "")
+        if not url.startswith(("http://", "https://")):
+            raise ProfileError("provider.base_url is needed for kind = 'openai', e.g. https://api.openai.com/v1")
+        from .providers import is_cleartext_remote
+
+        if is_cleartext_remote(url):
+            raise ProfileError(f"provider.base_url {url!r} is plain http to a host outside your own network: "
+                               "the photos and the key would travel unencrypted; use https://")
+        if table.get("structured_output", "json_schema") not in STRUCTURED_MODES:
+            raise ProfileError(f"provider.structured_output must be one of {', '.join(STRUCTURED_MODES)}")
+
+
 def load(path: Path | None = None) -> dict:
     """Parse and validate the profile. A missing file is an empty profile."""
     path = Path(path) if path else config.profile_path()
@@ -79,6 +102,7 @@ def load(path: Path | None = None) -> dict:
 
             if data["language"] not in TRANSLATIONS:
                 raise ProfileError(f"'language' is {data['language']!r}; the interface is available in {', '.join(TRANSLATIONS)}")
+        _check_provider(data.get("provider", {}))
         if "sources" in data.get("dates", {}) and not data["dates"]["sources"]:
             raise ProfileError("'dates.sources' is empty; list at least one source, or leave the setting out")
         _check_strings(data.get("tags", {}).get("aliases", {}), "tags.aliases", pairs=True)
@@ -123,6 +147,13 @@ def apply(profile: dict) -> None:
         config.TAG_LANGUAGE = tagging["language"]
     if "prompt" in tagging:
         config.PROMPT_OVERRIDE = tagging["prompt"]
+    provider = profile.get("provider", {})
+    if "kind" in provider:
+        config.PROVIDER_KIND = provider["kind"]
+    if "base_url" in provider:
+        config.PROVIDER_URL = provider["base_url"].strip().rstrip("/")
+    if "structured_output" in provider:
+        config.PROVIDER_STRUCTURED = provider["structured_output"]
     if "aliases" in profile.get("tags", {}):
         # tags are stored normalized (lowercase, single spaces), so the synonym table must match them
         config.TAG_ALIASES = {normalize_name(a): normalize_name(c) for a, c in profile["tags"]["aliases"].items()}

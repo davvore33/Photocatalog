@@ -15,6 +15,7 @@ dependencies = [
     "Flask>=3.0",
     "rawpy>=0.19",
     "tomli>=2; python_version < '3.11'",
+    "keyring>=24",
 ]
 
 [project.optional-dependencies]

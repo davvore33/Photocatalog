@@ -1,5 +1,6 @@
 import argparse
 import logging
+import os
 import socket
 import sys
 import threading
@@ -7,7 +8,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import config, dates, db, exif_extract, logging_setup, profile, scanner, tags, vision
+from . import config, dates, db, exif_extract, keystore, logging_setup, profile, providers, scanner, tags, vision
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 print(f"    skipped: {path}")
 
         if not args.no_tag:
-            print(f"Tagging with {args.model} ...")
+            where = f" through {config.PROVIDER_URL}" if config.PROVIDER_KIND == "openai" else ""
+            print(f"Tagging with {args.model}{where} ...")
             try:
                 scanner.scan_stage_b(
                     conn, summary, model=args.model, retry_errors=args.retry_errors,
@@ -456,7 +458,81 @@ def build_parser() -> argparse.ArgumentParser:
     paths_p = subparsers.add_parser("paths", help="Show where the settings file, catalog, thumbnails and logs are")
     paths_p.set_defaults(func=cmd_paths)
 
+    provider_p = subparsers.add_parser("provider", help="Where photos are tagged: the remote provider, its key and your consent")
+    provider_sub = provider_p.add_subparsers(dest="provider_command", required=True)
+    provider_sub.add_parser("status", help="Show the provider in use and whether it is ready")
+    setup_p = provider_sub.add_parser("setup", help="Agree to send photos to the provider in the settings file and store its key")
+    setup_p.add_argument("--yes", action="store_true", help="agree without being asked (scripts)")
+    setup_p.add_argument("--no-key", action="store_true", help="the server needs no key (e.g. one on your own network)")
+    forget_p = provider_sub.add_parser("forget", help="Remove the stored key and the consent for a provider")
+    forget_p.add_argument("--url", help="the address to forget (default: the one in the settings file)")
+    provider_p.set_defaults(func=cmd_provider)
+
     return parser
+
+
+def _forget_provider(args: argparse.Namespace) -> int:
+    urls = [args.url.rstrip("/")] if args.url else [config.PROVIDER_URL] if config.PROVIDER_URL else []
+    if not urls:
+        known = providers.recorded_endpoints()
+        if not known:
+            print("nothing to forget: no remote provider was ever set up")
+            return 0
+        print("name the address to forget with --url; set up so far:\n  " + "\n  ".join(known), file=sys.stderr)
+        return 1
+    status = 0
+    for url in urls:
+        providers.forget_consent(url)  # first: without consent nothing is sent anyway
+        try:
+            keystore.delete(url)
+        except keystore.KeyStoreUnavailable as exc:
+            print(f"error: the consent for {url} is removed, but its key may still be in the keyring: {exc}", file=sys.stderr)
+            status = 1
+            continue
+        print(f"removed the stored key and the consent for {url}")
+    return status
+
+
+def cmd_provider(args: argparse.Namespace) -> int:
+    kind, url = config.PROVIDER_KIND, config.PROVIDER_URL
+    if args.provider_command == "forget":
+        return _forget_provider(args)
+    if kind != "openai":
+        print(f"provider: Ollama at {config.OLLAMA_URL} (photos stay on your machine or network)")
+        if args.provider_command != "status":
+            print("nothing to do: add a [provider] table with kind = \"openai\" and a base_url to the settings file first "
+                  f"({config.profile_path()})", file=sys.stderr)
+            return 1
+        return 0
+    if args.provider_command == "status":
+        agreed = providers.has_consent(kind, url)
+        print(f"provider: OpenAI-compatible server at {url}")
+        print(f"agreed to send photos there: {'yes' if agreed else 'no (run: photocatalog provider setup)'}")
+        print(f"API key from: {keystore.where(url)}")
+        return 0
+    # setup
+    print(providers.disclosure(url))
+    try:
+        if not args.yes and input("Type 'yes' to agree and send photos there: ").strip().lower() != "yes":
+            print("not agreed; nothing was stored", file=sys.stderr)
+            return 1
+        ask_for_key = not args.no_key and not args.yes and sys.stdin.isatty()
+        if ask_for_key:
+            import getpass
+
+            key = getpass.getpass("API key (it is stored in the system keyring; Enter for none): ").strip()
+            if key:
+                keystore.set_key(url, key)
+    except (EOFError, KeyboardInterrupt):
+        print("\nstopped; nothing was agreed", file=sys.stderr)
+        return 1
+    except keystore.KeyStoreUnavailable as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    providers.record_consent(kind, url)
+    print(f"ready: photos will be sent to {url}")
+    print(f"API key from: {keystore.where(url)}" + ("" if keystore.get(url) else "  (a server that needs one will refuse: run again without --yes, or set the variable)"))
+    return 0
 
 
 def cmd_paths(args: argparse.Namespace) -> int:

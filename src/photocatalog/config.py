@@ -63,6 +63,11 @@ LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_BACKUP_COUNT = 3
 
 OLLAMA_URL = "http://localhost:11434/api/chat"
+# Where tagging is done. "ollama" (this machine or another one, OLLAMA_URL) or "openai": any server
+# speaking the OpenAI chat API, which sends the photo OUT of this program (see providers.py).
+PROVIDER_KIND = "ollama"
+PROVIDER_URL = None  # for "openai": the API base, e.g. https://api.openai.com/v1
+PROVIDER_STRUCTURED = "json_schema"  # how the reply is constrained: json_schema | json_object | none
 DEFAULT_VISION_MODEL = "qwen3-vl:8b"
 VISION_TIMEOUT_SECONDS = 600
 VISION_MAX_RETRIES = 2

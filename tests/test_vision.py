@@ -82,3 +82,52 @@ def test_generate_tags_non_object_reply_is_a_vision_error(photo):
     with patch("photocatalog.vision.requests.post", return_value=_response(content='["a", "b"]')):
         with pytest.raises(vision.VisionError):
             vision.generate_tags(photo)
+
+
+class _FakeProvider:
+    name = "fake"
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.calls = []
+
+    def chat(self, image_b64, prompt, model):
+        self.calls.append((image_b64, prompt, model))
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    def unreachable(self, exc):
+        return f"fake provider is down: {exc}"
+
+
+def test_generate_tags_works_with_any_provider(photo):
+    fake = _FakeProvider(['{"tags": ["Sky", "sea"]}'])
+    tags, raw = vision.generate_tags(photo, model="m", provider=fake)
+    assert tags == ["sky", "sea"]
+    (image_b64, prompt, model), = fake.calls
+    assert (prompt, model) == (vision.build_prompt(), "m") and image_b64
+
+
+def test_a_provider_decides_what_unreachable_means(photo):
+    fake = _FakeProvider([requests.ConnectionError("down")] * (vision.config.VISION_MAX_RETRIES + 1))
+    with pytest.raises(vision.VisionUnavailable, match="fake provider is down"):
+        vision.generate_tags(photo, provider=fake)
+
+
+def test_a_bad_reply_is_retried_then_reported_against_the_image(photo):
+    fake = _FakeProvider(["not json"] * (vision.config.VISION_MAX_RETRIES + 1))
+    with pytest.raises(vision.VisionError) as err:
+        vision.generate_tags(photo, provider=fake)
+    assert not isinstance(err.value, vision.VisionUnavailable)
+    assert len(fake.calls) == vision.config.VISION_MAX_RETRIES + 1
+
+
+def test_the_default_provider_is_ollama_at_the_configured_url(monkeypatch):
+    from photocatalog import providers
+
+    monkeypatch.setattr(vision.config, "OLLAMA_URL", "http://nas.local:11434/api/chat")
+    provider = providers.default_provider()
+    assert isinstance(provider, providers.OllamaProvider)
+    assert provider.url == "http://nas.local:11434/api/chat"

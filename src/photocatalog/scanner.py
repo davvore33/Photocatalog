@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
-from . import color_extract, config, db, exif_extract, raw_extract, thumbnails, vision
+from . import color_extract, config, db, exif_extract, providers, raw_extract, thumbnails, vision
 from .hashing import sha256_file, stat_fingerprint
 
 logger = logging.getLogger(__name__)
@@ -341,14 +341,14 @@ def scan_stage_b(
     cancel_event: threading.Event | None = None,
     folder: Path | None = None,
 ) -> bool:
-    """Tag every pending (and optionally errored) image via the Ollama vision model.
+    """Tag every pending (and optionally errored) image through the configured provider.
 
     If `folder` is given, rows whose `path` is not under `folder` are skipped
     without being marked done or error. This keeps a folder-scoped run from
     accidentally tagging stale DB rows that live elsewhere on disk.
 
     Returns False if cancel_event was set before tagging finished, True otherwise.
-    Raises vision.VisionUnavailable if Ollama can't be reached or doesn't have the model.
+    Raises vision.VisionUnavailable if the provider can't be reached, refuses the key or doesn't have the model.
     """
     statuses = ["pending"] + (["error"] if retry_errors else [])
     rows = db.images_by_status(conn, statuses)
@@ -365,6 +365,7 @@ def scan_stage_b(
         )
 
     model = model or config.DEFAULT_VISION_MODEL
+    provider = providers.default_provider() if rows else None  # once per run: it reads the consent and the key
     logger.info("scan stage B starting: model=%s images_to_tag=%d", model, len(rows))
     t0 = time.monotonic()
 
@@ -380,7 +381,7 @@ def scan_stage_b(
 
         tag_start = time.monotonic()
         try:
-            tags, raw = vision.generate_tags(path, model=model)
+            tags, raw = vision.generate_tags(path, model=model, provider=provider)
         except vision.VisionUnavailable as exc:
             # Not this image's fault: leave it pending rather than marking the whole
             # catalog as errored, and stop instead of failing every remaining image.
