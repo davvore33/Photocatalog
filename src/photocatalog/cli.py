@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import config, db, exif_extract, logging_setup, scanner, tags, vision
+from . import config, dates, db, exif_extract, logging_setup, scanner, tags, vision
 
 logger = logging.getLogger(__name__)
 
@@ -98,8 +98,27 @@ def _announce_when_listening(url: str, started: float) -> None:
     logger.info("READY after %.1fs: open %s", time.monotonic() - started, url)
 
 
+def _is_loopback(host: str) -> bool:
+    """True for 127.0.0.0/8, ::1 and the name `localhost`; False for anything reachable from the network."""
+    import ipaddress
+
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host.lower() == "localhost"  # any other name could resolve to a LAN address
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .viewer.app import create_app
+
+    if not _is_loopback(args.host):
+        # The viewer has no login and exposes every photo path and an endpoint that opens files.
+        print(
+            f"error: refusing to listen on {args.host!r}: the viewer has no authentication, so it "
+            f"only runs on this computer (127.0.0.1, ::1 or localhost).",
+            file=sys.stderr,
+        )
+        return 2
 
     started = time.monotonic()
     db_path = Path(args.db).expanduser()
@@ -175,8 +194,9 @@ def cmd_prune(args: argparse.Namespace) -> int:
                 print("Aborted.")
                 return 0
 
+        backup = _backup_catalog(conn, db_path)  # a file that is only on an unplugged disk looks "missing"
         removed = scanner.prune(conn)
-        print(f"Removed {len(removed)} entries.")
+        print(f"Removed {len(removed)} entries. Backup: {backup}")
     return 0
 
 
@@ -187,6 +207,8 @@ def cmd_compact(args: argparse.Namespace) -> int:
         return 1
     before = db_path.stat().st_size
     with db.open_db(db_path) as conn:
+        backup = _backup_catalog(conn, db_path)  # slimming drops stored EXIF for good
+        print(f"Backup: {backup}")
         slimmed = db.slim_stored_exif(conn, exif_extract.slim_exif)
         print(f"Slimmed EXIF of {slimmed} images, reclaiming disk space ...")
         conn.execute("VACUUM")
@@ -256,6 +278,85 @@ def cmd_tags(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_dates(args: argparse.Namespace) -> int:
+    db_path = Path(args.db).expanduser()
+    if not db_path.exists():
+        print(f"error: {db_path} does not exist", file=sys.stderr)
+        return 1
+
+    with db.open_db(db_path) as conn:
+        if args.dates_command == "clear":
+            backup = _backup_catalog(conn, db_path)
+            n = dates.clear_inferred(conn, args.source)
+            print(f"Cleared {n} guessed dates (EXIF dates untouched; backup: {backup})")
+            return 0
+
+        originals = [Path(p).expanduser() for p in args.originals]
+        missing = [str(p) for p in originals if not p.is_dir()]
+        if missing:
+            print(f"error: not a folder: {', '.join(missing)}", file=sys.stderr)
+            return 1
+        sources = tuple(args.sources)
+        if "original" in sources and not originals:
+            sources = tuple(s for s in sources if s != "original")
+
+        cameras = {}
+        for spec in args.camera:
+            folder, sep, model = spec.partition("=")
+            if not sep or not folder.strip("/ ") or not model.strip():
+                print(f"error: --camera expects FOLDER=MODEL, got {spec!r}", file=sys.stderr)
+                return 1
+            cameras[folder] = model
+
+        plan = dates.plan_inference(
+            conn,
+            sources=sources,
+            originals=originals,
+            progress=print,
+            include_unchecked=args.include_unchecked,
+            cameras=cameras,
+            max_gap=args.max_gap,
+        )
+        by_source = plan.by_source()
+        print(f"Photos with no usable date and no guess yet: {plan.undated}")
+        for source in dates.ALL_SOURCES:
+            if source not in sources:
+                continue
+            line = f"  {source}: {by_source.get(source, 0)}"
+            if source in ("original", "sequence") and plan.originals_read:
+                line += f"   ({plan.originals_read} originals read)"
+            print(line)
+            if source == "twin" and plan.twin_check and plan.twin_check[0]:
+                checked, right, confirmed, confirmed_right = plan.twin_check
+                print(
+                    f"      rule tried on photos with a known date: right {100 * right // checked}% of {checked}; "
+                    f"{100 * confirmed_right // max(confirmed, 1)}% of {confirmed} when the neighbouring shots agree"
+                )
+            if source in ("twin", "original"):
+                skipped = []
+                if plan.contradicted.get(source):
+                    skipped.append(f"{plan.contradicted[source]} dropped: neighbouring shots disagree")
+                if plan.unchecked.get(source):
+                    skipped.append(f"{plan.unchecked[source]} left out: no neighbouring shots to confirm")
+                if plan.ambiguous.get(source):
+                    skipped.append(f"{plan.ambiguous[source]} skipped: the name matches several days")
+                for note in skipped:
+                    print(f"      {note}")
+        if plan.conflicts:
+            print(f"  {plan.conflicts} photos where two sources disagree (the more trusted one is used)")
+        print(f"Guessed: {len(plan.guesses)}  still without a date: {plan.undated - len(plan.guesses)}")
+        for guess in plan.guesses[:6]:
+            print(f"  {guess.day}  [{guess.source}]  {guess.path}")
+
+        if not args.apply:
+            print("Dry run. Re-run with --apply to store them (the catalog is backed up first).")
+            return 0
+        backup = _backup_catalog(conn, db_path)
+        written = dates.apply_plan(conn, plan)
+        print(f"Stored {written} guessed dates. Backup: {backup}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="photocatalog")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -317,6 +418,49 @@ def build_parser() -> argparse.ArgumentParser:
     merge_p.add_argument("--into", required=True)
     merge_p.add_argument("--db", default=str(config.DEFAULT_DB_PATH))
     tags_p.set_defaults(func=cmd_tags)
+
+    dates_p = subparsers.add_parser("dates", help="Guess dates for photos whose file has none")
+    dates_sub = dates_p.add_subparsers(dest="dates_command", required=True)
+    infer_p = dates_sub.add_parser(
+        "infer",
+        help="Guess from the file name, same-named photos of the same camera, and originals in other folders "
+        "(dry run unless --apply)",
+    )
+    infer_p.add_argument(
+        "--originals",
+        nargs="+",
+        default=[],
+        metavar="FOLDER",
+        help="folders (not in the catalog) holding originals, e.g. the RAWs a stripped export came from",
+    )
+    infer_p.add_argument(
+        "--camera",
+        action="append",
+        default=[],
+        metavar="FOLDER=MODEL",
+        help='the camera model of a folder that has no dated photo to learn it from, e.g. --camera "Canon M50=EOS M50" '
+        "(repeatable; FOLDER is a folder name or path)",
+    )
+    infer_p.add_argument(
+        "--max-gap",
+        type=int,
+        default=0,
+        metavar="DAYS",
+        help="sequence source: accept a photo whose neighbouring dated shots are up to DAYS apart and use the nearer "
+        "one's day (default 0: both must share the day, which is exact)",
+    )
+    infer_p.add_argument("--sources", nargs="+", choices=list(dates.ALL_SOURCES), default=list(dates.ALL_SOURCES))
+    infer_p.add_argument(
+        "--include-unchecked",
+        action="store_true",
+        help="also keep twin/original guesses that have no neighbouring shots to confirm them (less certain)",
+    )
+    infer_p.add_argument("--apply", action="store_true")
+    infer_p.add_argument("--db", default=str(config.DEFAULT_DB_PATH))
+    clear_p = dates_sub.add_parser("clear", help="Forget guessed dates (EXIF dates are never touched)")
+    clear_p.add_argument("--source", choices=list(dates.ALL_SOURCES), help="only the guesses from this source")
+    clear_p.add_argument("--db", default=str(config.DEFAULT_DB_PATH))
+    dates_p.set_defaults(func=cmd_dates)
 
     return parser
 

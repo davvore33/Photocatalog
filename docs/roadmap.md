@@ -1,0 +1,125 @@
+# Photocatalog — Roadmap to v1.0
+
+Derived from [requirements.md](requirements.md) (v0.2+). Phases are ordered by **dependency**, not by value: each one makes the next one cheap or possible. Sizes are rough and unvalidated: **S** ≈ ≤ 1 day, **M** ≈ 2–4 days, **L** ≈ 1–2 weeks.
+
+Rules that hold in every phase:
+- The author's real catalog (~48k photos) is the migration test. **Back it up before any phase that touches schema or data location** (phases 1 and 3).
+- Every behavior change ships with tests (the suite has 217 and never touches `~/.photocatalog`).
+- New UI strings go to both languages; user-facing changes update README.md and README.it.md; `CLAUDE.md` is updated when the architecture changes.
+
+## Critical path
+
+```
+CI on 3 OS ─┐
+benchmark   ├─> schema versioning ─> config + data dir ─> provider interface ─> remote provider ─> cost/time estimate ─> first-run setup
+100k catalog┘                                                                        │
+                                                                                     └─> keyring · consent · concurrency
+```
+
+Off the critical path (can run in parallel any time): INV-5, LICENSE, selection (FR-28), open-with (FR-27).
+
+---
+
+## Phase 0 — Guardrails (before changing anything)
+
+Goal: know what is true today on all three OSes and at 100k photos, so later phases cannot regress silently.
+
+| Item | Reqs | Size | Notes |
+|---|---|---|---|
+| CI matrix macOS / Windows / Linux | NFR-2 | M | Expect failures the first time: paths, Unicode, `open`/`xdg-open`, file locking on Windows. Fixing them is part of this phase. |
+| Path robustness tests | NFR-8 | M | Drive letters, UNC, NFD/NFC names with accents, case-insensitive volumes; verify the "move without hashing" rule does not misfire. |
+| Synthetic 100k catalog + benchmark script | NFR-1, Q-6 | M | Grid, filters, `/folders`, `/api/day-counts`, CSV export, incremental scan with no changes. Produces the thresholds Q-6 asks for. |
+| Loopback-only enforcement | INV-5 | S | `serve` refuses any `--host` outside loopback. |
+| Backup audit | INV-3 | S | Check `prune` and `compact`; add a backup where missing. |
+| `LICENSE` (GPL-3.0-or-later), `pyproject` metadata, English docs baseline | D-7, D-14 | S | |
+
+**Exit:** green CI on three OSes; benchmark numbers written down; viewer cannot bind outside loopback.
+
+**Status (2026-11-27): done. CI is green on three OSes.**
+- Done: INV-5, INV-3 (`prune` and `compact` had no backup), LICENSE and metadata, path tests (they found a real bug: a case-only or accent-only rename created a duplicate row on macOS/Windows; fixed with `_respelled`), benchmark script and [results](benchmarks.md).
+- CI: the first run failed only on Windows (two viewer bugs that assumed `/` in paths, four POSIX assumptions in tests); fixed in `c1b9e23`, all six jobs green. Linux and macOS passed first time.
+- Still unmeasured: Windows drive-letter/UNC behaviour on a real machine, the real-NAS scan time, Windows/Linux benchmark numbers, and the Q-6 thresholds are still awaiting your decision.
+- The 100k risk did not materialize: every page ≤ 150 ms warm, so no index or query work is needed before phase 1.
+
+## Phase 1 — Foundations
+
+Goal: change schema and settings safely, and stop the author's setup from living in code.
+
+| Item | Reqs | Size | Notes |
+|---|---|---|---|
+| Schema versioning (`PRAGMA user_version`, ordered migrations; today `_migrate` is ad hoc) | NFR-7 | M | Must come first: phases 2–4 add columns. Fold existing migrations into numbered steps. |
+| User configuration file (profile) | FR-18 | M | Replaces constants in `config.py` that users should change; defaults stay in code. |
+| Standard data directory + **migration of `~/.photocatalog`** | NFR-3 | M | Never strand an existing catalog: detect, move (or keep and warn), verify. Tested against a copy of the real one. |
+| Author's setup becomes an example profile: aliases to data, prompt template, camera/filename rules | FR-19, FR-8, FR-9, FR-16 | M | `CURATED_ALIASES` out of `tags.py`; neutral defaults. Date sources off by default. |
+| UI language from the system, strings keyed for easy translation | FR-15 | S | |
+
+**Exit:** a fresh user gets neutral defaults; the author's profile reproduces today's behavior exactly; the real catalog opens, migrates and passes the suite.
+
+## Phase 2 — Inference providers
+
+Goal: tagging works with local, remote-machine and remote-API models, with the user informed of time, cost and data.
+
+| Item | Reqs | Size | Notes |
+|---|---|---|---|
+| Provider interface; Ollama as first implementation, **behavior-preserving** | FR-20 | M | Same prompt, schema, `num_ctx`, error classes (`VisionUnavailable` / `VisionError`). |
+| One remote provider (OpenAI-compatible endpoint first) | FR-20, Q-4 | M | Structured-output formats differ per vendor; start with the one that also covers many local servers. Other vendors only after Q-4. |
+| API key in the OS keyring | FR-23 | M | Risk: no keyring backend on some Linux setups; define a clear fallback (refuse, never plain text). |
+| Time and cost estimate before a run | FR-22 | M | Sample N photos on **this** machine/provider. Cost = reported token usage × a price the user enters; with no price, say "cost unknown" rather than guess. Show provider and photo count. |
+| Consent screen + short guide | FR-21, FR-25 | S | Shown when the provider is added. Provider-agnostic text. |
+| Per-provider concurrency, rate limits, backoff | FR-24 | S | Sequential stays the default for a single local model. |
+| Scan exclusions | FR-32 | S | Needed before batch exports exist. |
+| (optional) "Local only" folders | FR-26, Q-5 | S | Only if Q-5 is a yes. |
+
+**Exit:** the same photos tagged through Ollama and the remote provider; the pre-run summary matches measured reality within an agreed margin; no key in files or logs.
+
+## Phase 3 — No terminal after install
+
+Goal: a non-technical user finishes setup and does everything in the viewer.
+
+| Item | Reqs | Size | Notes |
+|---|---|---|---|
+| One start command that opens the browser | NFR-4a | S | `photocatalog` with no arguments serves and opens the page. |
+| First-run setup flow (local Ollama / other computer / remote API / no tagging) | FR-10 | L | Detects Ollama, suggests a model by RAM, explains expected time. Depends on phase 2. |
+| Understandable errors in the UI | NFR-6 | M | Provider unreachable, key invalid, drive not mounted, model missing. |
+| Offline volumes | FR-5 | M | New column through the migration framework. |
+| Maintenance in the viewer: stats, prune, compact, restore | FR-17 | M | Needs a backup list. |
+| Hardware guidance | NFR-5 | S | Written down and surfaced in setup. |
+
+**Exit:** on a clean machine, from `pipx install` to a first tagged scan with no terminal use after the install command.
+
+## Phase 4 — Extensibility
+
+Goal: users take their data and photos to other tools.
+
+| Item | Reqs | Size | Notes |
+|---|---|---|---|
+| Selection, including "all results of this filter" | FR-28 | M | Prerequisite for the two below. |
+| Open with… | FR-27 | S | Commands only from the profile, never from the request. |
+| Batch commands (export, conversion) | FR-29, D-17 | M | Confirmation shows exact command and file count; per-file failures; cancellable. Ship example profiles (e.g. ImageMagick, exiftool). |
+| Documented database: schema doc + stable read-only views | FR-31, D-16 | M | **Last on purpose**: phases 1–3 still change the schema. |
+| Reconciliation of rewritten files | FR-30 | M | Could. Only if rewrite-in-place batch jobs appear. |
+
+**Exit:** a photographer selects a filtered set, converts it with an external tool, and the converted copies do not get tagged by accident (FR-32).
+
+## Phase 5 — Release
+
+| Item | Reqs | Size | Notes |
+|---|---|---|---|
+| Verify NFR-1 at 100k against the Phase 0 thresholds | NFR-1 | S | |
+| Documentation in English: install, setup, providers, privacy, extending | all | M | README.it.md stays as a translation. |
+| Release process: versioning, changelog, `pipx` install tested on three OSes | D-12 | M | |
+
+**v1.0 exit:** all Must requirements ✅, CI green on three OSes, benchmark within thresholds.
+
+**After v1.0:** installers per OS (NFR-4b), local API (needs INV-5), file management in the core (needs dry run, undo, trash), in-process plugin API (Q-9), more remote providers.
+
+---
+
+## Decisions still needed
+
+| Needed by | Question |
+|---|---|
+| Phase 0 | **Q-6** performance thresholds (the benchmark gives candidate numbers). |
+| Phase 2 | **Q-4** which remote APIs beyond an OpenAI-compatible endpoint. |
+| Phase 2 | **Q-5** is the "local only" folder flag wanted? |
+| After v1.0 | **Q-9** is an in-process plugin API wanted? Assumed **no** for v1. |

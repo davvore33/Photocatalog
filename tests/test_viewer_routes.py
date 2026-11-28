@@ -376,7 +376,7 @@ def test_scan_page_escapes_untrusted_values(client):
     html = client.get("/scan?path=/tmp").get_data(as_text=True)
     assert "escapeHtml(status.folder)" in html
     assert "escapeHtml(status.error)" in html
-    assert 'const browsePath = "/' in html  # JSON string literal, not HTML-escaped text
+    assert 'const browsePath = "' in html  # JSON string literal, not HTML-escaped text
 
 
 # --- orientation filter -----------------------------------------------------

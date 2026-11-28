@@ -159,3 +159,28 @@ def test_connect_adds_and_backfills_orientation_on_an_old_catalog(tmp_path):
     conn.close()
     again = db.connect(path)  # must not recompute or fail on a second open
     assert again.execute("SELECT orientation FROM images WHERE path = '/wide.arw'").fetchone()[0] == "square"
+
+
+def test_connect_adds_the_inferred_date_columns_to_an_old_catalog(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)  # a catalog written before date_inferred / date_source existed
+    old_schema = (
+        db.SCHEMA.replace("    date_inferred           TEXT,\n", "").replace("    date_source             TEXT,\n", "")
+    )
+    old.executescript(old_schema)
+    old_columns = {row[1] for row in old.execute("PRAGMA table_info(images)")}
+    assert not {"date_inferred", "date_source"} & old_columns
+    old.execute(
+        "INSERT INTO images (path, file_hash, file_size, mtime, added_at, updated_at) "
+        "VALUES ('/a.jpg', 'h', 1, 1.0, 'x', 'x')"
+    )
+    old.commit()
+    old.close()
+
+    conn = db.connect(path)
+    row = conn.execute("SELECT date_inferred, date_source FROM images").fetchone()
+    assert (row["date_inferred"], row["date_source"]) == (None, None)  # present, empty: nothing guessed yet
+    conn.close()
+    db.connect(path).close()  # a second open must not try to add them again

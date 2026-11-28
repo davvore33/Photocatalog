@@ -282,6 +282,51 @@ body {
   border: 2px solid white;
 }
 
+.folders-link { color: inherit; text-decoration: none; }
+
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.75rem 0 0.25rem;
+  font-size: 1.1rem;
+}
+.crumbs a { color: inherit; text-decoration: none; }
+.crumbs a:hover { text-decoration: underline; }
+.crumbs .sep { color: var(--muted); }
+.crumbs .current { font-weight: 600; }
+
+.folder-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 1rem;
+}
+.folder-card {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-card);
+}
+.folder-card:hover { border-color: var(--muted); }
+.folder-card .cover {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  background: var(--border);
+}
+.folder-card .meta {
+  display: flex;
+  flex-direction: column;
+  padding: 0.55rem 0.75rem 0.65rem;
+}
+.folder-card .name { font-weight: 600; }
+.folder-card .count { color: var(--muted); font-size: 0.85rem; }
+
 .pagination {
   display: flex;
   justify-content: center;

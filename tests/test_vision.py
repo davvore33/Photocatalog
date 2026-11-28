@@ -46,6 +46,15 @@ def test_generate_tags_success(photo):
     assert raw == '{"tags": ["a"]}'
 
 
+def test_generate_tags_asks_for_a_tag_list_in_a_small_context_window(photo):
+    with patch("photocatalog.vision.requests.post", return_value=_response()) as post:
+        vision.generate_tags(photo)
+    payload = post.call_args.kwargs["json"]
+    assert payload["format"] == vision.TAGS_SCHEMA
+    assert payload["format"]["properties"]["tags"]["type"] == "array"
+    assert payload["options"] == {"num_ctx": vision.config.VISION_NUM_CTX}
+
+
 def test_generate_tags_unreachable_ollama_raises_unavailable_after_retries(photo):
     with patch(
         "photocatalog.vision.requests.post", side_effect=requests.ConnectionError("refused")

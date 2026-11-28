@@ -34,13 +34,13 @@ ollama pull qwen3-vl:8b       # default vision model
 photocatalog scan ~/Pictures/Vacation     # scan a folder and update the catalog
 photocatalog serve                         # start the viewer at http://127.0.0.1:8765
 photocatalog stats                         # catalog statistics
-photocatalog prune                         # remove entries for files that no longer exist
-photocatalog compact                       # strip unused EXIF blobs from older entries and shrink the DB
+photocatalog prune                         # remove entries for files that no longer exist (backs up first)
+photocatalog compact                       # strip unused EXIF blobs from older entries and shrink the DB (backs up first)
 photocatalog tags consolidate [--apply]    # merge plural/synonym/spelling variants of tags (dry run by default)
 photocatalog tags merge a b --into c       # fold specific tags into one
 ```
 
-`serve` logs each step (opening the catalog, starting, then `READY … open http://127.0.0.1:8765/`) and refuses to start, with an explanation, if its port is already taken. The default port is 8765, not 5000: on macOS the AirPlay Receiver owns 5000 and answers `403 Forbidden` on IPv6, so `http://localhost:5000` fails even while this server runs on `127.0.0.1`.
+`serve` logs each step (opening the catalog, starting, then `READY … open http://127.0.0.1:8765/`) and refuses to start, with an explanation, if its port is already taken. The default port is 8765, not 5000: on macOS the AirPlay Receiver owns 5000 and answers `403 Forbidden` on IPv6, so `http://localhost:5000` fails even while this server runs on `127.0.0.1`. The viewer has no login and exposes your photo paths, so it only listens on this computer: `--host` accepts `127.0.0.1`, `::1` or `localhost` and refuses anything else.
 
 The catalog (`~/.photocatalog/catalog.db`) and thumbnails (`~/.photocatalog/thumbnails/`) live outside the repository. Scanning is incremental and resumable: re-running `scan` on the same folder skips unchanged files and resumes tagging where it left off. Moved or renamed files keep their tags (a disk remounted under another name, e.g. `Untitled 1`, is recognized by name/size/date without re-reading every file), identical copies of a file are cataloged separately (reusing the original's tags instead of re-tagging), and a corrupt image is skipped with a warning instead of aborting the scan. If Ollama is unreachable or the model isn't pulled, tagging stops right away and the remaining images stay pending (they are *not* marked as errors). `scan --prune` only removes entries under the scanned folder; use `photocatalog prune` to check the whole catalog.
 
@@ -84,6 +84,22 @@ The **from / to** fields open popup calendars: every day that has photos carries
 An **orientation** filter (landscape / portrait / square) uses the photo as *displayed*: the stored width/height are the raw pixels (the sensor, for RAW), so the EXIF Orientation tag is applied (a camera held vertically stores landscape pixels). Catalogs from older versions get the new column filled automatically on first open, from data already stored, without touching the files.
 
 The **⬇ Export CSV** button downloads every image matching the *current filters* (not just the visible page) as a CSV: filename, path, dimensions, format, size, camera/lens/date/GPS from EXIF, dominant color, tags, and the full raw EXIF JSON.
+
+### Browsing by folders
+
+The **Folders** page (`/folders`, linked in the header and from the grid's "Browse by folders") shows the catalog as folders by time: years, then months, then days, each a card with a cover photo and its count, and a breadcrumb (`Folders › 2024 › March 2024`) to climb back. A day opens the usual grid filtered on that day; every level also has "View all as grid". The same filter bar sits on top, so camera, orientation, color, tags and search narrow which folders exist and their counts. This turns a filtered grid of hundreds of pages into a few dozen folders.
+
+Photos whose EXIF has no usable date are not lost: they sit in a **No date** folder at the top level, which opens the grid with a removable "No date" filter (`?nodate=1`, also honored by the CSV export). The grouping is by time only for now; the page is built so other groupings (e.g. by tag clusters) can be added next to it.
+
+### Guessing dates for photos that have none
+
+Some files carry no date at all: an export or a messenger stripped the EXIF (on one real catalog, ~19% of the photos). Their modification time is no help: a copy or sync stamps it with the day of the copy (there, ~9000 files shared three distinct days), so it is deliberately never used. `photocatalog dates infer` instead looks for evidence, and prints how many photos each source dates (dry run unless `--apply`, which backs the catalog up first):
+
+- **filename**: the name holds a calendar-valid date (`2020-06-18_20-05-09.jpg`, `IMG_20201105_205700.jpg`). `DDMMYYYY` is not read, since it can't be told from `MMDDYYYY`.
+- **twin**: another catalogued photo has the same name and the same shape (rotation-insensitive), taken with the same camera. "Same camera" is the model that most dated photos under the nearest folder agree on, because camera counters wrap (`_DSC0560` exists once per 10000 shots) and two bodies can share a prefix. The command prints how often this rule is right when tried on photos whose date is known.
+- **original**: with `--originals FOLDER...`, originals with that name in folders that are *not* in the catalog (e.g. the RAWs a stripped export was made from). Only files whose name matches an undated photo are read, and only for the date and camera model; nothing is added to the catalog.
+
+A guess never replaces EXIF: it is stored in `date_inferred` with `date_source` saying how it was found, and the more trusted source wins when two disagree. The viewer files such photos under the guessed date (folders, from/to filters, calendar), the photo page says the date is a guess and where from, a **guessed date** filter (`?inferred=1`, offered from the Folders page with its count) lists just them, and the CSV export has both columns. Photos with neither a date nor a guess stay in the **No date** folder. `photocatalog dates clear [--source S]` forgets the guesses; real dates are never touched, and re-reading a changed file drops the guess made for the old one.
 
 ### Logging and timing telemetry
 

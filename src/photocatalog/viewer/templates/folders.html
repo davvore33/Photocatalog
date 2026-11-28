@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Photocatalog · {{ t('nav.folders') }}{% endblock %}
+{% block content %}
+
+{% with endpoint='folders', extra=({'at': at} if at else {}), reset_url=url_for('folders') %}
+  {% include "_filters.html" %}
+{% endwith %}
+
+<nav class="crumbs">
+  {% for label, href in crumbs %}
+    {% if not loop.first %}<span class="sep">›</span>{% endif %}
+    {% if href %}<a href="{{ href }}">{{ label }}</a>{% else %}<span class="current">{{ label }}</span>{% endif %}
+  {% endfor %}
+</nav>
+
+<p class="result-count">
+  {{ t('index.result_count', n=total) }}
+  · <a class="folders-link" href="{{ all_href }}">{{ t('folders.show_all') }}</a>
+  {% if guessed %}· <a class="folders-link" href="{{ guessed.href }}">{{ t('folders.guessed_link', n=guessed.n) }}</a>{% endif %}
+</p>
+
+<div class="folder-grid">
+  {% for folder in folders + ([undated] if undated else []) %}
+    <a class="folder-card" href="{{ folder.href }}">
+      <img class="cover" loading="lazy" src="{{ url_for('thumb', image_id=folder.cover) }}" alt="">
+      <span class="meta">
+        <span class="name">{{ folder.label }}</span>
+        <span class="count">{{ folder.count }}</span>
+      </span>
+    </a>
+  {% else %}
+    <p>{{ t('folders.empty') }}</p>
+  {% endfor %}
+</div>
+
+{% endblock %}

@@ -27,6 +27,11 @@ CREATE TABLE IF NOT EXISTS images (
     exif_gps_lat            REAL,
     exif_gps_lon            REAL,
 
+    -- A guess for photos whose file has no usable EXIF date ('YYYY:MM:DD'), kept apart from
+    -- the real thing: date_source says how it was found (see dates.py).
+    date_inferred           TEXT,
+    date_source             TEXT,
+
     dominant_color_hex      TEXT,
     dominant_color_name     TEXT,
     palette_json             TEXT,
@@ -88,6 +93,12 @@ def connect(db_path: Path) -> sqlite3.Connection:
 def _migrate(conn: sqlite3.Connection) -> None:
     """Bring catalogs created by older versions up to date (CREATE TABLE IF NOT EXISTS won't)."""
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(images)")}
+    for name in ("date_inferred", "date_source"):
+        if name not in columns:
+            try:
+                conn.execute(f"ALTER TABLE images ADD COLUMN {name} TEXT")
+            except sqlite3.OperationalError:
+                pass  # another connection added it a moment ago
     if "orientation" not in columns:
         try:
             conn.execute("ALTER TABLE images ADD COLUMN orientation TEXT")

@@ -90,9 +90,9 @@ def test_scan_stage_b_records_tagging_events_on_success(tmp_path: Path):
     for event in events:
         assert event["model"] == "test-model"
         assert event["success"] == 1
-        assert event["duration_seconds"] >= 0.05
+        assert event["duration_seconds"] >= 0.04  # Windows sleeps can come back a few ms early
 
-    assert summary.tag_seconds >= 0.1
+    assert summary.tag_seconds >= 0.08
     assert summary.tag_seconds == sum(e["duration_seconds"] for e in events)
 
 
@@ -155,6 +155,9 @@ def test_stage_a_handles_swapped_filenames(tmp_path: Path):
     a, b, tmp = folder / "a.jpg", folder / "b.jpg", folder / "tmp.jpg"
     _solid(a, (200, 10, 10))
     _solid(b, (10, 10, 200))
+    # same size, and on Windows files written back to back can share an mtime: make them differ
+    os.utime(a, (1_700_000_000, 1_700_000_000))
+    os.utime(b, (1_700_000_100, 1_700_000_100))
     conn = db.connect(tmp_path / "catalog.db")
     _scan_a(conn, folder)
 
@@ -300,7 +303,7 @@ def test_stage_b_folder_filter_accepts_filesystem_root(tmp_path: Path):
     scanner.scan_stage_a(conn, folder, summary)
 
     with patch("photocatalog.vision.generate_tags", return_value=(["x"], "{}")):
-        scanner.scan_stage_b(conn, summary, folder=Path("/"))
+        scanner.scan_stage_b(conn, summary, folder=Path(tmp_path.anchor))  # "/" on POSIX, the drive root on Windows
 
     assert summary.tagged == 1
 
@@ -364,7 +367,7 @@ def test_remounted_disk_is_recognized_without_rehashing(tmp_path: Path):
     _solid(old_root / "trip" / "b.jpg", (10, 200, 10))
     conn = db.connect(tmp_path / "catalog.db")
     _scan_a(conn, old_root)
-    hashes = {r["path"].split("/")[-1]: r["file_hash"] for r in conn.execute("SELECT path, file_hash FROM images")}
+    hashes = {Path(r["path"]).name: r["file_hash"] for r in conn.execute("SELECT path, file_hash FROM images")}
     row_a = db.get_image_by_path(conn, str((old_root / "trip" / "a.jpg").resolve()))
     db.set_tags(conn, row_a["id"], ["beach"])
 

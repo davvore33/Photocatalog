@@ -13,6 +13,11 @@ DEFAULT_VISION_MODEL = "qwen3-vl:8b"
 VISION_TIMEOUT_SECONDS = 600
 VISION_MAX_RETRIES = 2
 
+# Context window asked of Ollama. qwen3-vl defaults to 262144 tokens, for which Ollama reserves a
+# ~46 GB KV cache (the 8B model itself is 6 GB): half of it ran on the CPU and a 32 GB Mac swapped.
+# A photo needs ~1.2k tokens for image + prompt, and the thinking model up to ~3k more to reason.
+VISION_NUM_CTX = 8192
+
 # Longest side of the JPEG sent to the vision model, and its quality.
 VISION_IMAGE_MAX_DIMENSION = 896
 VISION_IMAGE_QUALITY = 85

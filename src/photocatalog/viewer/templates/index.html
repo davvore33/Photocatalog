@@ -2,64 +2,14 @@
 {% block title %}Photocatalog{% endblock %}
 {% block content %}
 
-<form class="filters" method="get">
-  <input type="text" name="q" placeholder="{{ t('index.search_placeholder') }}" value="{{ filters.q }}">
+{% with endpoint='index', extra={}, reset_url=url_for('index') %}
+  {% include "_filters.html" %}
+{% endwith %}
 
-  <select name="camera">
-    <option value="">{{ t('index.all_cameras') }}</option>
-    {% for c in cameras %}
-      <option value="{{ c }}" {% if c == filters.camera %}selected{% endif %}>{{ c }}</option>
-    {% endfor %}
-  </select>
-
-  <select name="color">
-    <option value="">{{ t('index.all_colors') }}</option>
-    {% for c in colors %}
-      <option value="{{ c }}" {% if c == filters.color %}selected{% endif %}>{{ c }}</option>
-    {% endfor %}
-  </select>
-
-  <select name="orientation">
-    <option value="">{{ t('index.all_orientations') }}</option>
-    {% for o in ('landscape', 'portrait', 'square') %}
-      <option value="{{ o }}" {% if o == filters.orientation %}selected{% endif %}>{{ t('orientation.' + o) }}</option>
-    {% endfor %}
-  </select>
-
-  <span class="date-field"><input type="text" name="from" class="date-input" autocomplete="off" placeholder="{{ t('index.date_from') }}" value="{{ filters.from }}"></span>
-  <span class="date-field"><input type="text" name="to" class="date-input" autocomplete="off" placeholder="{{ t('index.date_to') }}" value="{{ filters.to }}"></span>
-
-  <div class="tag-filter">
-    <span class="tag-filter-label">{{ t('index.tags_label') }}</span>
-    <select name="tags" multiple size="4" title="{{ t('index.tags_hint') }}">
-      {% for name in all_tags %}
-        <option value="{{ name }}" {% if name in filters.tags %}selected{% endif %}>{{ name }}</option>
-      {% endfor %}
-    </select>
-    <div class="tag-mode">
-      <label><input type="radio" name="tag_mode" value="and" {% if filters.tag_mode == 'and' %}checked{% endif %}> {{ t('index.tag_mode_and') }}</label>
-      <label><input type="radio" name="tag_mode" value="or" {% if filters.tag_mode == 'or' %}checked{% endif %}> {{ t('index.tag_mode_or') }}</label>
-    </div>
-  </div>
-
-  <button type="submit">{{ t('index.filter_button') }}</button>
-  <a class="reset" href="{{ url_for('index') }}">{{ t('index.reset') }}</a>
-  <a class="export-btn" href="{{ url_for('export_csv', **filters) }}">{{ t('index.export_button') }}</a>
-</form>
-
-{% if filters.tags %}
-  <div class="active-tags">
-    {% for tag in filters.tags %}
-      {% set remaining = filters.tags | reject('equalto', tag) | list %}
-      <span class="active-tag">
-        {{ tag }}
-        <a href="{{ url_for('index', **dict(filters, tags=remaining)) }}">&times;</a>
-      </span>
-    {% endfor %}
-  </div>
-{% endif %}
-
-<p class="result-count">{{ t('index.result_count', n=total) }}</p>
+<p class="result-count">
+  {{ t('index.result_count', n=total) }}
+  · <a class="folders-link" href="{{ url_for('folders', **dict(filters, nodate='')) }}">{{ t('index.browse_folders') }}</a>
+</p>
 
 <div class="grid">
   {% for image in images %}
@@ -83,20 +33,5 @@
   {% endif %}
 </nav>
 {% endif %}
-
-<script>
-window.CALENDAR_CONFIG = {
-  lang: {{ current_lang | tojson }},
-  url: {{ url_for('day_counts') | tojson }},
-  prev: {{ t('calendar.prev') | tojson }},
-  next: {{ t('calendar.next') | tojson }},
-  clear: {{ t('calendar.clear') | tojson }},
-  less: {{ t('calendar.less') | tojson }},
-  more: {{ t('calendar.more') | tojson }},
-  photo_one: {{ t('calendar.photo_one') | tojson }},
-  photo_many: {{ t('calendar.photo_many') | tojson }},
-};
-</script>
-<script src="{{ url_for('static', filename='calendar.js') }}"></script>
 
 {% endblock %}

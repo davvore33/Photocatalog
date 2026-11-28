@@ -23,6 +23,15 @@ PROMPT = (
 
 _JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
 
+# Passed as Ollama's `format` so the reply is constrained to {"tags": [...]}. Plain `"json"` only
+# guarantees valid JSON: qwen3-vl:8b-instruct then answered {"tags": "a", "tags": "b", ...} (a repeated
+# key instead of a list) and could keep repeating it until the request timed out.
+TAGS_SCHEMA = {
+    "type": "object",
+    "properties": {"tags": {"type": "array", "items": {"type": "string"}}},
+    "required": ["tags"],
+}
+
 
 class VisionError(Exception):
     pass
@@ -92,7 +101,8 @@ def generate_tags(
     payload = {
         "model": model,
         "messages": [{"role": "user", "content": PROMPT, "images": [image_b64]}],
-        "format": "json",
+        "format": TAGS_SCHEMA,
+        "options": {"num_ctx": config.VISION_NUM_CTX},
         "stream": False,
     }
 

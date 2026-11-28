@@ -34,13 +34,13 @@ ollama pull qwen3-vl:8b       # modello vision di default
 photocatalog scan ~/Pictures/Vacanze     # scansiona una cartella e aggiorna il catalogo
 photocatalog serve                        # avvia il viewer su http://127.0.0.1:8765
 photocatalog stats                        # statistiche sul catalogo
-photocatalog prune                        # rimuove le voci di file non più esistenti
-photocatalog compact                      # toglie i blob EXIF inutili dalle voci vecchie e riduce il DB
+photocatalog prune                        # rimuove le voci di file non più esistenti (prima fa il backup)
+photocatalog compact                      # toglie i blob EXIF inutili dalle voci vecchie e riduce il DB (prima fa il backup)
 photocatalog tags consolidate [--apply]   # unisce varianti di plurale/sinonimi/grafia dei tag (di default simula soltanto)
 photocatalog tags merge a b --into c      # unisce tag specifici in uno solo
 ```
 
-`serve` stampa ogni passo (apertura del catalogo, avvio, poi `READY … open http://127.0.0.1:8765/`) e si rifiuta di partire, spiegando perché, se la porta è già occupata. La porta predefinita è 8765, non 5000: su macOS il ricevitore AirPlay usa la 5000 e risponde `403 Forbidden` su IPv6, quindi `http://localhost:5000` non funziona nemmeno con questo server attivo su `127.0.0.1`.
+`serve` stampa ogni passo (apertura del catalogo, avvio, poi `READY … open http://127.0.0.1:8765/`) e si rifiuta di partire, spiegando perché, se la porta è già occupata. La porta predefinita è 8765, non 5000: su macOS il ricevitore AirPlay usa la 5000 e risponde `403 Forbidden` su IPv6, quindi `http://localhost:5000` non funziona nemmeno con questo server attivo su `127.0.0.1`. Il viewer non ha un login ed espone i percorsi delle tue foto, quindi ascolta solo su questo computer: `--host` accetta `127.0.0.1`, `::1` o `localhost` e rifiuta qualsiasi altro valore.
 
 Il catalogo (`~/.photocatalog/catalog.db`) e le thumbnail (`~/.photocatalog/thumbnails/`) vivono fuori dal repository. Lo scan è incrementale e ripartibile: ri-lanciare `scan` sulla stessa cartella salta i file invariati e riprende il tagging da dove interrotto. I file spostati o rinominati mantengono i tag (un disco rimontato con un altro nome, es. `Untitled 1`, viene riconosciuto da nome/dimensione/data senza rileggere ogni file), le copie identiche di un file vengono catalogate a parte (riusando i tag dell'originale senza ritaggarle) e un'immagine corrotta viene saltata con un avviso invece di interrompere lo scan. Se Ollama non è raggiungibile o il modello non è stato scaricato, il tagging si ferma subito e le immagini restano in attesa (*non* vengono segnate come errore). `scan --prune` rimuove solo le voci sotto la cartella scansionata; usa `photocatalog prune` per controllare tutto il catalogo.
 
@@ -84,6 +84,22 @@ I campi **da / a** aprono calendari a comparsa: ogni giorno con foto ha un palli
 Un filtro **orientamento** (orizzontale / verticale / quadrata) usa la foto *come viene mostrata*: larghezza e altezza salvate sono i pixel grezzi (il sensore, per i RAW), quindi viene applicato il tag EXIF Orientation (una macchina tenuta in verticale salva pixel orizzontali). I cataloghi di versioni precedenti ricevono la nuova colonna al primo avvio, calcolata da dati già salvati, senza toccare i file.
 
 Il pulsante **⬇ Esporta CSV** scarica tutte le immagini che corrispondono ai *filtri correnti* (non solo la pagina visibile) in un CSV: nome file, percorso, dimensioni, formato, peso, camera/obiettivo/data/GPS dall'EXIF, colore dominante, tag, e l'EXIF grezzo completo in JSON.
+
+### Sfogliare per cartelle
+
+La pagina **Cartelle** (`/folders`, nel menu in alto e dal link "Sfoglia per cartelle" della griglia) mostra il catalogo come cartelle per tempo: anni, poi mesi, poi giorni, ognuna una scheda con una foto di copertina e il conteggio, più un percorso (`Cartelle › 2024 › Marzo 2024`) per risalire. Un giorno apre la solita griglia filtrata su quel giorno; ogni livello ha anche "Vedi tutte come griglia". La stessa barra dei filtri è in cima, quindi camera, orientamento, colore, tag e ricerca restringono quali cartelle esistono e i loro conteggi. Una griglia filtrata di centinaia di pagine diventa poche decine di cartelle.
+
+Le foto il cui EXIF non ha una data utilizzabile non si perdono: stanno in una cartella **Senza data** al livello più alto, che apre la griglia con un filtro "Senza data" rimovibile (`?nodate=1`, rispettato anche dall'export CSV). Per ora il raggruppamento è solo per tempo; la pagina è fatta in modo che altri raggruppamenti (per esempio per gruppi di tag) si possano aggiungere accanto.
+
+### Dedurre la data delle foto che non ne hanno
+
+Alcuni file non hanno nessuna data: un'esportazione o un'app di messaggistica ha tolto l'EXIF (in un catalogo reale, circa il 19% delle foto). La data di modifica non aiuta: una copia o una sincronizzazione la imposta al giorno della copia (lì, circa 9000 file condividevano tre soli giorni), quindi non viene mai usata di proposito. `photocatalog dates infer` cerca invece indizi e stampa quante foto data ogni fonte (prova a secco, a meno di `--apply`, che prima fa il backup del catalogo):
+
+- **filename**: il nome contiene una data valida (`2020-06-18_20-05-09.jpg`, `IMG_20201105_205700.jpg`). `GGMMAAAA` non viene letto, perché non si distingue da `MMGGAAAA`.
+- **twin**: un'altra foto del catalogo ha lo stesso nome e la stessa forma (senza badare alla rotazione), scattata con la stessa camera. "Stessa camera" è il modello su cui concorda la maggior parte delle foto datate sotto la cartella più vicina, perché i contatori delle macchine ripartono (`_DSC0560` esiste una volta ogni 10000 scatti) e due corpi macchina possono avere lo stesso prefisso. Il comando stampa anche quanto spesso questa regola indovina, provata sulle foto di cui la data è nota.
+- **original**: con `--originals CARTELLA...`, gli originali con quel nome in cartelle che *non* sono nel catalogo (per esempio i RAW da cui è stata fatta un'esportazione senza metadati). Si leggono solo i file il cui nome corrisponde a una foto senza data, e solo per data e modello di camera; nel catalogo non viene aggiunto niente.
+
+Una deduzione non sostituisce mai l'EXIF: va in `date_inferred` con `date_source` che dice come è stata trovata, e se due fonti discordano vince la più affidabile. Il viewer mette queste foto sotto la data dedotta (cartelle, filtri da/a, calendario), la pagina della foto dice che la data è dedotta e da dove, un filtro **data dedotta** (`?inferred=1`, proposto dalla pagina Cartelle con il suo conteggio) elenca solo quelle, e l'export CSV ha entrambe le colonne. Le foto senza né data né deduzione restano nella cartella **Senza data**. `photocatalog dates clear [--source S]` dimentica le deduzioni; le date vere non vengono mai toccate, e rileggere un file modificato scarta la deduzione fatta per quello vecchio.
 
 ### Log e telemetria sui tempi
 
