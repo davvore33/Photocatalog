@@ -121,7 +121,7 @@ def generate_tags(
         try:
             limiter = getattr(provider, "limiter", None)
             if limiter is not None:
-                limiter.wait()
+                limiter.wait()  # the rate limit, and any pause a 429 asked for
             content = provider.chat(image_b64, prompt, model)
             return _parse_tags(content), content
         except VisionUnavailable:

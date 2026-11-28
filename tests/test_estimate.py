@@ -67,7 +67,7 @@ def _plan(remote=True, tokens=(3000, 150), price=(0.5, 1.5), remaining=1000, lat
           currency="USD"):
     config.PROVIDER_PRICE_IN, config.PROVIDER_PRICE_OUT, config.PROVIDER_CURRENCY = (*price, currency)
     provider = FakeProvider(remote=remote)
-    return estimate.build_plan(provider, "m", remaining, list(latencies), tokens[0] * 3, tokens[1] * 3, workers)
+    return estimate.build_plan(provider, "m", remaining, list(latencies), tokens[0] * 3, tokens[1] * 3, 3, workers)
 
 
 def test_the_estimate_uses_the_median_so_one_slow_first_photo_does_not_inflate_it():
@@ -216,7 +216,7 @@ def test_the_rate_limit_spaces_requests_out():
 
 
 def test_the_provider_gets_the_limit_from_the_profile(monkeypatch):
-    assert providers.default_provider().limiter is None
+    assert providers.default_provider().limiter.interval == 0.0
     config.PROVIDER_RPM = 30
     assert providers.default_provider().limiter.interval == 2.0
 
@@ -243,7 +243,7 @@ def test_the_profile_sets_concurrency_limit_and_prices(tmp_path):
     ("[provider]\nconcurrency = 0", "concurrency must be between"),
     ("[provider]\nconcurrency = 99", "concurrency must be between"),
     ("[provider]\nrequests_per_minute = 0", "at least 1"),
-    ('[provider]\nkind = "openai"\nbase_url = "https://x/v1"\nprice_input_per_million = -1', "negative"),
+    ('[provider]\nkind = "openai"\nbase_url = "https://x/v1"\nprice_input_per_million = -1', "must be a number"),
     ('[provider]\nkind = "openai"\nbase_url = "https://x/v1"\nprice_input_per_million = "free"', "must be a float"),
     ("[provider]\nprice_input_per_million = 1", "have no price|no price"),
 ])
@@ -275,12 +275,12 @@ def run_with(monkeypatch):
 def test_a_run_measures_announces_and_then_tags_the_rest(tmp_path, capsys, monkeypatch, run_with):
     _catalog(tmp_path, 8).close()
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
-    monkeypatch.setattr("builtins.input", lambda prompt="": "y")
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y")  # to both questions
     config.PROVIDER_PRICE_IN, config.PROVIDER_PRICE_OUT = 1.0, 2.0
     provider = FakeProvider(remote=True, tokens=(1000, 50))
     assert run_with(tmp_path, provider) == 0
     out = capsys.readouterr().out
-    assert "measuring on 3 photos (sent to Fake server at fake://x)" in out
+    assert "measuring on 3 photos" in out
     assert "5 still to tag" in out and "cost:       about 0.01" in out
     assert "estimated about" in out and "8 tagged" in out
     assert provider.calls == 8
@@ -289,7 +289,8 @@ def test_a_run_measures_announces_and_then_tags_the_rest(tmp_path, capsys, monke
 def test_declining_leaves_the_rest_pending(tmp_path, capsys, monkeypatch, run_with):
     _catalog(tmp_path, 8).close()
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
-    monkeypatch.setattr("builtins.input", lambda prompt="": "n")
+    answers = iter(["y", "n"])  # may the first 3 go? yes. and the rest, now that I know? no
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     provider = FakeProvider(remote=True)
     assert run_with(tmp_path, provider) == 1
     assert provider.calls == 3 and "5 photos stay pending" in capsys.readouterr().err
@@ -302,9 +303,9 @@ def test_a_script_cannot_spend_money_on_a_remote_provider_without_yes(tmp_path, 
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
     provider = FakeProvider(remote=True)
     assert run_with(tmp_path, provider) == 1
-    assert "--yes" in capsys.readouterr().err and provider.calls == 3
+    assert "--yes" in capsys.readouterr().err and provider.calls == 0  # not even the sample was sent
     assert run_with(tmp_path, provider, "--yes") == 0
-    assert provider.calls == 3 + 5
+    assert provider.calls == 8
 
 
 def test_a_script_may_run_a_local_model_without_asking(tmp_path, capsys, monkeypatch, run_with):
@@ -319,7 +320,9 @@ def test_a_script_may_run_a_local_model_without_asking(tmp_path, capsys, monkeyp
 def test_a_tiny_run_needs_no_estimate(tmp_path, capsys, monkeypatch, run_with):
     _catalog(tmp_path, 3).close()
     provider = FakeProvider(remote=True)
-    assert run_with(tmp_path, provider) == 0
+    assert run_with(tmp_path, provider) == 1  # even two photos are only sent after a yes
+    assert provider.calls == 0
+    assert run_with(tmp_path, provider, "--yes") == 0
     assert "Before the rest" not in capsys.readouterr().out and provider.calls == 3
 
 
@@ -361,3 +364,98 @@ def test_the_guide_works_with_any_provider_and_names_none(capsys):
         assert needle in text.replace("Never the file name", "never the file name")  # sentence-initial capital
     for brand in ("openai.com", "anthropic", "google", "openrouter"):  # no vendor pages that could rot
         assert brand not in text.lower()
+
+
+# --- review follow-ups ---------------------------------------------------------------------
+
+
+def test_retry_errors_retries_every_failed_photo_not_just_the_sample(tmp_path, capsys, monkeypatch, run_with):
+    conn = _catalog(tmp_path, 8)
+    conn.execute("UPDATE images SET tags_status = 'error'")
+    conn.commit()
+    conn.close()
+    provider = FakeProvider(remote=False)
+    assert run_with(tmp_path, provider, "--retry-errors") == 0
+    assert provider.calls == 8
+    assert db.connect(tmp_path / "c.db").execute("SELECT COUNT(*) FROM images WHERE tags_status = 'done'").fetchone()[0] == 8
+
+
+def test_the_photos_of_the_sample_are_not_tried_twice_when_retrying_errors(tmp_path, capsys, monkeypatch, run_with):
+    _catalog(tmp_path, 6).close()
+    provider = FakeProvider(remote=False, fail={1, 2, 3})  # the whole sample fails
+    assert run_with(tmp_path, provider, "--retry-errors") == 1  # no estimate, stops
+    assert provider.calls == 3
+
+
+def test_excluded_photos_catalogued_earlier_are_not_tagged_or_paid_for(tmp_path, monkeypatch, run_with):
+    conn = _catalog(tmp_path, 6)
+    conn.execute("UPDATE images SET path = REPLACE(path, '/p', '/Exports/p') WHERE id <= 3")
+    conn.commit()
+    conn.close()
+    (tmp_path / "Exports").mkdir()
+    for i in range(1, 4):
+        Image.new("RGB", (8, 8)).save(tmp_path / "Exports" / f"p{i - 1}.jpg", "JPEG")
+    provider = FakeProvider(remote=False)
+    assert run_with(tmp_path, provider, "--exclude", "Exports") == 0
+    assert provider.calls == 3
+    conn = db.connect(tmp_path / "c.db")
+    assert conn.execute("SELECT COUNT(*) FROM images WHERE tags_status = 'pending'").fetchone()[0] == 3
+
+
+def test_a_literal_bracket_in_a_pattern_is_just_a_bracket():
+    assert scanner.is_excluded("[Exports]/a.jpg", ["[Exports]"])
+    assert not scanner.is_excluded("E/a.jpg", ["[Exports]"])
+    assert scanner.is_excluded("Export [web]/a.jpg", ["Export [web]"])
+
+
+def test_accents_match_however_they_are_composed():
+    nfd = "Città vecchia/a.jpg"
+    assert scanner.is_excluded(nfd, ["Città vecchia"])
+    assert scanner.is_excluded("Città vecchia/a.jpg", ["Città VECCHIA"])
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_a_price_must_be_a_real_number(tmp_path, value):
+    path = tmp_path / "config.toml"
+    path.write_text(f'[provider]\nkind = "openai"\nbase_url = "https://x/v1"\nprice_input_per_million = {value}',
+                    encoding="utf-8")
+    with pytest.raises(profile.ProfileError, match="must be a number"):
+        profile.load(path)
+
+
+def test_the_request_limit_bounds_the_estimate():
+    config.PROVIDER_RPM = 20  # one every 3 s, however fast and parallel the photos are
+    plan = _plan(remaining=100, latencies=(2.0, 2.0, 2.0), workers=8)
+    assert plan.total_seconds == 300.0
+
+
+def test_tokens_are_averaged_over_the_requests_that_reported_them():
+    plan = estimate.build_plan(FakeProvider(remote=True), "m", 10, [1.0, 1.0], 4000, 200, calls=4)
+    assert (plan.tokens_in, plan.tokens_out) == (1000, 50)  # four billed calls, only two photos tagged
+
+
+def test_a_429_makes_every_worker_wait_not_just_the_one_that_got_it(photo=None):
+    limiter = providers.RateLimiter(None)
+    limiter.pause(0.2)
+    started = time.monotonic()
+    waiters = [threading.Thread(target=limiter.wait) for _ in range(3)]
+    for w in waiters:
+        w.start()
+    for w in waiters:
+        w.join()
+    assert time.monotonic() - started >= 0.15
+
+
+def test_an_instant_provider_does_not_crash_the_comparison_line(tmp_path, capsys, monkeypatch, run_with):
+    _catalog(tmp_path, 8).close()
+    monkeypatch.setattr(estimate.statistics, "median", lambda values: 0.0)
+    assert run_with(tmp_path, FakeProvider(remote=False)) == 0
+
+
+def test_the_total_shown_at_the_end_is_the_real_elapsed_time_not_the_sum_of_photos(tmp_path, capsys, run_with):
+    _catalog(tmp_path, 8).close()
+    config.PROVIDER_CONCURRENCY = 4
+    assert run_with(tmp_path, FakeProvider(remote=False, delay=0.05)) == 0
+    out = capsys.readouterr().out
+    shown = float(out.split("8 tagged, 0 errors (")[1].split("s total")[0])
+    assert shown < 0.9 * 8 * 0.05  # the sum of the photos' own times would be 0.4 s or more

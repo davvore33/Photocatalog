@@ -148,7 +148,7 @@ Before the rest:
 Continue? [y/N]
 ```
 
-The speed is measured on this machine with this provider (the median of the 3, so a model loading into memory does not inflate it); the cost is the tokens the service reports times the price you entered, and it says "unknown" if you entered none. When it finishes it prints the real time next to the estimate. In a script, a local model starts without asking; a remote service needs `--yes`. Tagging started from the browser is refused for a remote service until the browser has this screen: use the terminal.
+The speed is measured on this machine with this provider (the median of the 3, so a model loading into memory does not inflate it); the cost is the tokens the service reports times the price you entered, and it says "unknown" if you entered none. When it finishes it prints the real time next to the estimate. With a remote service it first asks before the first 3 photos leave (which service, how many), and again once it knows the cost; in a script, a local model starts without asking and a remote service needs `--yes`, even for a run of two photos. Photos that your `exclude` patterns leave out are never tagged, even if they were catalogued before. The `requests_per_minute` limit also bounds the time shown. Tagging started from the browser is refused for a remote service until the browser has this screen: use the terminal.
 
 ### Multi-tag filtering and CSV export
 

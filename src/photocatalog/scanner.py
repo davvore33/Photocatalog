@@ -1,7 +1,8 @@
-import fnmatch
+import functools
 import json
 import logging
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -39,21 +40,34 @@ class ScanSummary:
     tokens_out: int = 0
 
 
+@functools.lru_cache(maxsize=256)
+def _pattern_regex(pattern: str) -> re.Pattern:
+    """``*`` and ``?`` are the only wildcards; ``[`` and everything else is a literal character."""
+    return re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern))
+
+
+def _fold(text: str) -> str:
+    """Same name however it is spelled: composed or decomposed accents, any case."""
+    return unicodedata.normalize("NFC", text).casefold()
+
+
 def is_excluded(relative: str, patterns) -> bool:
     """Is this path, relative to the scanned folder and written with '/', excluded?
 
     A pattern without a '/' matches the name of any folder or file on the way (``@eaDir``, ``*.tmp``);
     one with a '/' matches the path from the scanned folder (``Exports/web*``), and so everything
-    below it. Matching ignores case. ``*`` and ``?`` are the only wildcards."""
-    parts = relative.replace("\\", "/").strip("/").split("/")
+    below it. Matching ignores case and how accents are composed. ``*`` and ``?`` are the only
+    wildcards (a ``[`` is just a bracket)."""
+    parts = [_fold(p) for p in relative.replace("\\", "/").strip("/").split("/")]
     for pattern in patterns:
-        pattern = pattern.replace("\\", "/").strip("/").lower()
+        pattern = _fold(pattern.replace("\\", "/").strip("/"))
         if not pattern:
             continue
+        regex = _pattern_regex(pattern)
         if "/" in pattern:
-            if any(fnmatch.fnmatchcase("/".join(parts[:i]).lower(), pattern) for i in range(1, len(parts) + 1)):
+            if any(regex.fullmatch("/".join(parts[:i])) for i in range(1, len(parts) + 1)):
                 return True
-        elif any(fnmatch.fnmatchcase(part.lower(), pattern) for part in parts):
+        elif any(regex.fullmatch(part) for part in parts):
             return True
     return False
 
@@ -373,19 +387,28 @@ def scan_stage_a(
     return True
 
 
-def _pending_rows(conn, retry_errors: bool, folder: Path | None):
+def _pending_rows(conn, retry_errors: bool, folder: Path | None, exclude=None, skip_ids=()):
     rows = db.images_by_status(conn, ["pending"] + (["error"] if retry_errors else []))
+    if skip_ids:
+        rows = [r for r in rows if r["id"] not in skip_ids]
     if folder is not None:
         root = folder.resolve()
         before = len(rows)
         rows = [r for r in rows if _is_under(r["path"], root)]
         logger.info("scan stage B: folder filter %s kept %d/%d rows", folder, len(rows), before)
+        patterns = list(config.SCAN_EXCLUDE if exclude is None else exclude)
+        if patterns:  # catalogued before the pattern existed: never tagged (or paid for), left pending
+            kept = [r for r in rows if not is_excluded(Path(r["path"]).relative_to(root).as_posix(), patterns)]
+            if len(kept) < len(rows):
+                logger.info("scan stage B: %d rows are excluded by the scan patterns and are not tagged",
+                            len(rows) - len(kept))
+            rows = kept
     return rows
 
 
-def count_pending(conn, retry_errors: bool = False, folder: Path | None = None) -> int:
+def count_pending(conn, retry_errors: bool = False, folder: Path | None = None, exclude=None, skip_ids=()) -> int:
     """How many photos stage B would tag now (for the pre-run summary)."""
-    return len(_pending_rows(conn, retry_errors, folder))
+    return len(_pending_rows(conn, retry_errors, folder, exclude, skip_ids))
 
 
 def _tag_in_worker(path: Path, model: str, provider):
@@ -407,6 +430,9 @@ def scan_stage_b(
     folder: Path | None = None,
     provider=None,
     limit: int | None = None,
+    exclude=None,
+    skip_ids=(),
+    attempted: set | None = None,
 ) -> bool:
     """Tag every pending (and optionally errored) image through the configured provider.
 
@@ -414,14 +440,16 @@ def scan_stage_b(
     without being marked done or error. This keeps a folder-scoped run from
     accidentally tagging stale DB rows that live elsewhere on disk. ``limit`` stops after that many
     photos (the sample that measures speed before the user is asked to go on). ``provider`` defaults
-    to the profile's; pass one to keep its token counters across calls.
+    to the profile's; pass one to keep its token counters across calls. Photos under ``folder`` that
+    ``exclude`` (default the profile's patterns) leaves out are not tagged. ``skip_ids`` are left
+    alone and ``attempted`` collects the ids this call tried, so a later call does not repeat them.
 
     ``config.PROVIDER_CONCURRENCY`` photos are in flight at once (1: strictly one after the other).
     Only the main thread touches the database. Returns False if cancel_event was set before tagging
     finished, True otherwise. Raises vision.VisionUnavailable if the provider can't be reached,
     refuses the key or doesn't have the model; photos already in flight are finished and saved first.
     """
-    rows = _pending_rows(conn, retry_errors, folder)
+    rows = _pending_rows(conn, retry_errors, folder, exclude, skip_ids)
     if limit is not None:
         rows = rows[:limit]
 
@@ -477,6 +505,8 @@ def scan_stage_b(
                 return None
             path = Path(row["path"])
             if path.exists():
+                if attempted is not None:
+                    attempted.add(row["id"])
                 return done, row, path
             logger.warning("[%d/%d] skipping %s: file no longer exists", done, total, path)
             summary.skipped.append(str(path))

@@ -38,10 +38,15 @@ class Plan:
     price_in: float | None  # per million tokens, as the user entered
     price_out: float | None
     currency: str
+    requests_per_minute: int | None = None
 
     @property
     def total_seconds(self) -> float:
-        return self.remaining * self.seconds_per_photo / self.workers
+        """Photos in parallel shorten the time, but never below what the request limit allows."""
+        seconds = self.remaining * self.seconds_per_photo / self.workers
+        if self.requests_per_minute:
+            seconds = max(seconds, self.remaining * 60.0 / self.requests_per_minute)
+        return seconds
 
     @property
     def cost(self) -> float | None:
@@ -57,7 +62,7 @@ class Plan:
             return "no charge (runs on your own hardware)"
         label = f" {self.currency}" if self.currency else ""
         usage = (
-            f"{self.tokens_in:,.0f} in + {self.tokens_out:,.0f} out tokens per photo on average"
+            f"{self.tokens_in:,.0f} in + {self.tokens_out:,.0f} out tokens per request on average"
             if self.tokens_in is not None else "the server does not report its token use"
         )
         if self.cost is not None:
@@ -83,11 +88,13 @@ class Plan:
 
 
 def build_plan(provider, model: str, remaining: int, latencies: list[float], tokens_in: int, tokens_out: int,
-               workers: int | None = None) -> Plan:
+               calls: int, workers: int | None = None) -> Plan:
     """The plan from the sample: ``latencies`` are the seconds each sampled photo took. The median is
-    used, so one slow first photo (a model being loaded into memory) does not inflate the whole estimate."""
+    used, so one slow first photo (a model being loaded into memory) does not inflate the whole estimate.
+    Tokens are averaged over the requests that reported them (``calls``), failed attempts included, since
+    those were billed too."""
     n = len(latencies)
-    reported = bool(tokens_in or tokens_out)
+    reported = bool(calls and (tokens_in or tokens_out))
     return Plan(
         provider=provider.describe(),
         remote=bool(getattr(provider, "remote", False)),
@@ -96,9 +103,10 @@ def build_plan(provider, model: str, remaining: int, latencies: list[float], tok
         sampled=n,
         seconds_per_photo=statistics.median(latencies),
         workers=max(1, workers or config.PROVIDER_CONCURRENCY),
-        tokens_in=tokens_in / n if reported else None,
-        tokens_out=tokens_out / n if reported else None,
+        tokens_in=tokens_in / calls if reported else None,
+        tokens_out=tokens_out / calls if reported else None,
         price_in=config.PROVIDER_PRICE_IN,
         price_out=config.PROVIDER_PRICE_OUT,
         currency=config.PROVIDER_CURRENCY,
+        requests_per_minute=config.PROVIDER_RPM,
     )

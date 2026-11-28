@@ -3,6 +3,7 @@
 Everything has a default, so the file is optional. A typo in it is an error with a message, never
 silently ignored: a misspelled key that did nothing would look like a bug in the program.
 """
+import math
 import re
 from pathlib import Path
 
@@ -74,8 +75,8 @@ def _check_provider(table: dict) -> None:
     if table.get("requests_per_minute", 1) < 1:
         raise ProfileError("provider.requests_per_minute must be at least 1")
     for key in ("price_input_per_million", "price_output_per_million"):
-        if table.get(key, 0) < 0:
-            raise ProfileError(f"provider.{key} cannot be negative")
+        if not math.isfinite(table.get(key, 0)) or table.get(key, 0) < 0:
+            raise ProfileError(f"provider.{key} must be a number, zero or more")
     kind = table.get("kind", "ollama")
     if kind not in ("ollama", "openai"):
         raise ProfileError(f"provider.kind is {kind!r}; it can be 'ollama' or 'openai'")

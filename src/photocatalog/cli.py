@@ -15,30 +15,37 @@ logger = logging.getLogger(__name__)
 
 def _tag_with_summary(conn, summary, args, folder) -> int:
     """Stage B with the announcement FR-22 asks for: tag a few photos to measure, say what the rest
-    will take and cost, and go on only when the user agrees. Returns an exit code (0: carry on)."""
+    will take and cost, and go on only when the user agrees. Returns an exit code (0: carry on).
+    A remote service is asked about *before* the first photo leaves, then again with the numbers."""
     provider = providers.default_provider()  # refuses a remote one that was never agreed to
-    pending = scanner.count_pending(conn, args.retry_errors, folder)
+    exclude = [*config.SCAN_EXCLUDE, *(args.exclude or [])]
+    scope = {"retry_errors": args.retry_errors, "folder": folder, "exclude": exclude}
+    pending = scanner.count_pending(conn, **scope)
     if pending == 0:
         print("  nothing to tag")
         return 0
     sample = config.SAMPLE_PHOTOS
+    first = min(sample, pending)
+    if provider.remote and not _confirm_remote_start(provider, pending, first, args.yes):
+        print(f"  stopped before anything was sent: {pending:,} photos stay pending.", file=sys.stderr)
+        return 1
     if pending <= sample:  # the sample is the whole run: too small to need an estimate
-        scanner.scan_stage_b(conn, summary, model=args.model, retry_errors=args.retry_errors,
-                             folder=folder, provider=provider)
+        scanner.scan_stage_b(conn, summary, model=args.model, provider=provider, **scope)
         return 0
-    print(f"  measuring on {sample} photos (sent to {provider.describe()}) before asking you to go on ..."
-          if provider.remote else f"  measuring on {sample} photos before asking you to go on ...")
-    scanner.scan_stage_b(conn, summary, model=args.model, retry_errors=args.retry_errors,
-                         folder=folder, provider=provider, limit=sample)
+    print(f"  measuring on {sample} photos before asking you to go on ...")
+    attempted: set[int] = set()
+    scanner.scan_stage_b(conn, summary, model=args.model, provider=provider, limit=sample,
+                         attempted=attempted, **scope)
     latencies = db.recent_tagging_seconds(conn, args.model, summary.tagged)
     if not latencies:
         print("error: none of the first photos could be tagged, so there is no estimate; see the log "
               "and the error column, then run again (--retry-errors)", file=sys.stderr)
         return 1
-    remaining = scanner.count_pending(conn, False, folder)
+    remaining = scanner.count_pending(conn, skip_ids=attempted, **scope)
     if remaining == 0:
         return 0
-    plan = estimate.build_plan(provider, args.model, remaining, latencies, summary.tokens_in, summary.tokens_out)
+    plan = estimate.build_plan(provider, args.model, remaining, latencies, summary.tokens_in, summary.tokens_out,
+                               provider.usage_calls)
     print("Before the rest:")
     for line in plan.lines():
         print(line)
@@ -47,26 +54,44 @@ def _tag_with_summary(conn, summary, args, folder) -> int:
         print(f"  stopped: {remaining:,} photos stay pending and resume on the next scan.", file=sys.stderr)
         return 1
     started = time.monotonic()
-    scanner.scan_stage_b(conn, summary, model=args.model, folder=folder, provider=provider)
+    scanner.scan_stage_b(conn, summary, model=args.model, provider=provider, skip_ids=attempted, **scope)
     actual = time.monotonic() - started
-    print(f"  estimated about {estimate.format_duration(plan.total_seconds)}, took "
-          f"{estimate.format_duration(actual)} ({(actual / plan.total_seconds - 1) * 100:+.0f}%)")
+    if plan.total_seconds > 0:
+        print(f"  estimated about {estimate.format_duration(plan.total_seconds)}, took "
+              f"{estimate.format_duration(actual)} ({(actual / plan.total_seconds - 1) * 100:+.0f}%)")
     return 0
+
+
+def _ask(question: str) -> bool | None:
+    """True/False from the user, or None when nobody can answer (no terminal)."""
+    if not sys.stdin.isatty():
+        return None
+    try:
+        return input(question).strip().lower() in ("y", "yes")
+    except (EOFError, KeyboardInterrupt):
+        return False
+
+
+def _confirm_remote_start(provider, pending: int, first: int, assume_yes: bool) -> bool:
+    """Before anything is sent to a remote service: which service, how many photos, and a yes."""
+    if assume_yes:
+        return True
+    answer = _ask(f"{first:,} of the {pending:,} photos will be sent now to {provider.describe()} "
+                  "to measure speed and cost; nothing more until you have seen them. Continue? [y/N] ")
+    if answer is None:
+        print("error: this sends photos to a remote service and nobody can confirm it here; "
+              "run it in a terminal or add --yes", file=sys.stderr)
+        return False
+    return answer
 
 
 def _confirm(plan, assume_yes: bool) -> bool:
     if assume_yes:
         return True
-    if sys.stdin.isatty():
-        try:
-            return input("Continue? [y/N] ").strip().lower() in ("y", "yes")
-        except (EOFError, KeyboardInterrupt):
-            return False
-    if plan.remote:  # nobody is there to read the cost: never spend by default
-        print("error: this sends photos to a remote service and nobody can confirm it here; "
-              "run it in a terminal or add --yes", file=sys.stderr)
-        return False
-    return True  # a local model, started from a script: the summary is printed and logged
+    answer = _ask("Continue? [y/N] ")
+    if answer is None:  # a script: the summary is printed and logged; a local model needs no permission
+        return not plan.remote
+    return answer
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
@@ -111,10 +136,10 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 return 1
             if code:
                 return code
-            avg = summary.tag_seconds / summary.tagged if summary.tagged else 0
+            avg = summary.tag_wall_seconds / summary.tagged if summary.tagged else 0
             print(
                 f"  {summary.tagged} tagged, {summary.tag_errors} errors "
-                f"({summary.tag_seconds:.1f}s total, {avg:.1f}s/image average)"
+                f"({summary.tag_wall_seconds:.1f}s total, {avg:.1f}s/image average)"
             )
 
         if args.prune:

@@ -148,7 +148,7 @@ Before the rest:
 Continue? [y/N]
 ```
 
-La velocità è misurata su questo computer con questo provider (la mediana delle 3, così un modello che si sta caricando in memoria non gonfia la stima); il costo è dato dai token che il servizio dichiara per il prezzo che hai inserito, e dice «unknown» se non ne hai inserito uno. A fine run stampa il tempo reale accanto alla stima. In uno script un modello locale parte senza chiedere; un servizio remoto richiede `--yes`. Il tagging avviato dal browser è rifiutato per un servizio remoto finché il browser non ha questa schermata: usa il terminale.
+La velocità è misurata su questo computer con questo provider (la mediana delle 3, così un modello che si sta caricando in memoria non gonfia la stima); il costo è dato dai token che il servizio dichiara per il prezzo che hai inserito, e dice «unknown» se non ne hai inserito uno. A fine run stampa il tempo reale accanto alla stima. Con un servizio remoto chiede prima che le prime 3 foto partano (quale servizio, quante) e di nuovo quando conosce il costo; in uno script un modello locale parte senza chiedere e un servizio remoto richiede `--yes`, anche per una run di due foto. Le foto escluse dai tuoi pattern `exclude` non vengono mai taggate, anche se erano state catalogate prima. Il limite `requests_per_minute` limita anche il tempo mostrato. Il tagging avviato dal browser è rifiutato per un servizio remoto finché il browser non ha questa schermata: usa il terminale.
 
 ### Filtro multi-tag ed export CSV
 

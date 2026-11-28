@@ -27,6 +27,7 @@ class Provider(Protocol):
     remote: bool  # photos leave this machine and its network
     tokens_in: int  # what the server reported using, summed (0 if it does not say)
     tokens_out: int
+    usage_calls: int  # how many requests reported it
 
     def describe(self) -> str:
         """One line for the user: which service photos go to."""
@@ -39,10 +40,11 @@ class Provider(Protocol):
 
 
 class RateLimiter:
-    """At most ``per_minute`` request starts per minute, across threads."""
+    """Spaces request starts out across threads: at most ``per_minute`` a minute (None: no limit), and
+    everyone holds back after ``pause`` (a service that answered 429 means it for all of them)."""
 
-    def __init__(self, per_minute: int):
-        self.interval = 60.0 / per_minute
+    def __init__(self, per_minute: int | None = None):
+        self.interval = 60.0 / per_minute if per_minute else 0.0
         self._lock = threading.Lock()
         self._next = 0.0
 
@@ -54,16 +56,21 @@ class RateLimiter:
         if start > now:
             time.sleep(start - now)
 
+    def pause(self, seconds: float) -> None:
+        with self._lock:
+            self._next = max(self._next, time.monotonic() + seconds)
+
 
 class _Metered:
     """What a provider reports back about its use, for the pre-run estimate (FR-22)."""
 
     remote = False
-    limiter: RateLimiter | None = None
 
     def __init__(self):
         self.tokens_in = 0
         self.tokens_out = 0
+        self.usage_calls = 0  # requests that reported their token use
+        self.limiter = RateLimiter(None)
         self._usage_lock = threading.Lock()
 
     def _add_usage(self, tokens_in, tokens_out) -> None:
@@ -71,6 +78,7 @@ class _Metered:
             with self._usage_lock:
                 self.tokens_in += tokens_in
                 self.tokens_out += tokens_out
+                self.usage_calls += 1
 
 
 class OllamaProvider(_Metered):
@@ -199,8 +207,8 @@ class OpenAIProvider(_Metered):
                 f"{self.base_url} says the account is out of credit or quota (HTTP {resp.status_code}); "
                 "remaining photos stay pending and resume on the next scan"
             )
-        if resp.status_code == 429:  # a rate limit: wait as long as the server asks before the retry
-            time.sleep(_retry_after(resp))
+        if resp.status_code == 429:  # a rate limit: every request holds back as long as the server asks
+            self.limiter.pause(_retry_after(resp))
         if resp.status_code == 404:
             raise vision.VisionUnavailable(
                 f"{self.url} answered 404: check the base_url and that the model {model!r} exists there"
@@ -329,6 +337,5 @@ def default_provider() -> Provider:
         provider = OpenAIProvider(url, keystore.get(url), config.PROVIDER_STRUCTURED)
     else:
         provider = OllamaProvider()
-    if config.PROVIDER_RPM:
-        provider.limiter = RateLimiter(config.PROVIDER_RPM)
+    provider.limiter = RateLimiter(config.PROVIDER_RPM)
     return provider
