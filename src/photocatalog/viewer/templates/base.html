@@ -6,8 +6,9 @@
   <title>{% block title %}Photocatalog{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
   <a class="skip-link" href="#main">{{ t('a11y.skip_to_content') }}</a>
+  {% block skip_links %}{% endblock %}
   <header class="site-header">
     <a class="logo" href="{{ url_for('index') }}"><span aria-hidden="true">📷</span> Photocatalog</a>
     <nav class="site-nav" aria-label="{{ t('a11y.main_nav') }}">

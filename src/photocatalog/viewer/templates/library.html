@@ -1,0 +1,28 @@
+{# The Library layout (grid and folders): dates on the left, the photos in the middle, filters on
+   the right, a status bar under the photos. A page extends this and sets:
+     endpoint, extra, reset_url   what _filters.html needs (see there)
+   and fills the blocks `main` and `statusbar`, and `scripts`. #}
+{% extends "base.html" %}
+{% block body_class %}wide{% endblock %}
+{% block skip_links %}
+  <a class="skip-link" href="#photos">{{ t('a11y.skip_to_photos') }}</a>
+  <a class="skip-link" href="#filters">{{ t('a11y.skip_to_filters') }}</a>
+{% endblock %}
+{% block content %}
+<div class="library">
+  <aside class="panel panel-left" aria-label="{{ t('lib.dates') }}">
+    {% include "_dates_tree.html" %}
+  </aside>
+
+  <section class="library-main" id="photos" tabindex="-1" aria-label="{{ t('index.heading') }}">
+    {% include "_active_filters.html" %}
+    {% block main %}{% endblock %}
+    <div class="statusbar">{% block statusbar %}{% endblock %}</div>
+  </section>
+
+  <aside class="panel panel-right" aria-label="{{ t('a11y.filters') }}">
+    {% include "_filters.html" %}
+  </aside>
+</div>
+{% block scripts %}{% endblock %}
+{% endblock %}

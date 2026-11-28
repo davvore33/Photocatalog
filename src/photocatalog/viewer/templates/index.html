@@ -1,16 +1,10 @@
-{% extends "base.html" %}
+{% extends "library.html" %}
 {% block title %}Photocatalog{% endblock %}
-{% block content %}
+{% set endpoint = 'index' %}
+{% set extra = {} %}
+{% set reset_url = url_for('index') %}
 
-{% with endpoint='index', extra={}, reset_url=url_for('index') %}
-  {% include "_filters.html" %}
-{% endwith %}
-
-<p class="result-count">
-  {{ t('index.result_count', n=total) }}
-  · <a class="folders-link" href="{{ url_for('folders', **dict(filters, nodate='')) }}">{{ t('index.browse_folders') }}</a>
-</p>
-
+{% block main %}
 <h1 class="sr-only">{{ t('index.heading') }}</h1>
 <div class="grid">
   {% for image in images %}
@@ -31,17 +25,23 @@
     {% endif %}
   </div>
 {% endif %}
+{% endblock %}
 
-{% if total_pages > 1 %}
-<nav class="pagination" aria-label="{{ t('a11y.pages') }}">
-  {% if page > 1 %}
-    <a href="{{ url_for('index', page=page-1, **filters) }}">{{ t('index.prev') }}</a>
+{% block statusbar %}
+  <span class="status-count">{{ t('index.result_count', n=total) }}</span>
+  {% if total_pages > 1 %}
+  <nav class="pagination" aria-label="{{ t('a11y.pages') }}">
+    {% if page > 1 %}<a href="{{ url_for('index', page=page-1, **filters) }}">{{ t('index.prev') }}</a>{% endif %}
+    <span>{{ t('index.page_of', page=page, total=total_pages) }}</span>
+    {% if page < total_pages %}<a href="{{ url_for('index', page=page+1, **filters) }}">{{ t('index.next') }}</a>{% endif %}
+  </nav>
   {% endif %}
-  <span>{{ t('index.page_of', page=page, total=total_pages) }}</span>
-  {% if page < total_pages %}
-    <a href="{{ url_for('index', page=page+1, **filters) }}">{{ t('index.next') }}</a>
-  {% endif %}
-</nav>
-{% endif %}
-
+  <span class="status-tools">
+    <a class="folders-link" href="{{ url_for('folders', **dict(filters, nodate='')) }}">{{ t('index.browse_folders') }}</a>
+    <label class="size-control">
+      <span>{{ t('lib.thumbnails') }}</span>
+      <input type="range" id="cell-size" min="120" max="360" step="20" value="200" aria-label="{{ t('lib.size_label') }}">
+    </label>
+    <a class="export-btn" href="{{ url_for('export_csv', **filters) }}">{{ t('index.export_button') }}</a>
+  </span>
 {% endblock %}

@@ -153,7 +153,7 @@ The speed is measured on this machine with this provider (the median of the 3, s
 
 ### Multi-tag filtering and CSV export
 
-The tag filter is a multi-select (⌘/Ctrl-click to pick several) with an **AND / OR** toggle: AND requires every selected tag on the image, OR requires at least one. Selected tags also show as removable pills. Opening a photo and clicking "Back to catalog" now returns to that exact filtered/paginated view instead of resetting it.
+The viewer is laid out like a photo library: the catalog by time on the left (years, with the open year's months and the open month's days, each with its count, following the other filters), the photos in the middle, the filters on the right in sections that fold, and a bar under the photos with the count, the pages, a thumbnail-size slider (remembered by the browser) and the CSV export. Tags are picked in a search box (type, see the matching tags with how many photos each has, choose one); an **AND / OR** toggle says whether every chosen tag is required or at least one. Chosen tags show as removable pills above the photos. Opening a photo and clicking "Back to catalog" now returns to that exact filtered/paginated view instead of resetting it.
 
 The **from / to** fields open popup calendars: every day that has photos carries a dot whose intensity grows (on a log scale) with how many there are, under the other filters currently applied. Click a day to fill the field, **Clear** to empty it, Esc to close; typing a date or a month (`2024-03`) still works.
 

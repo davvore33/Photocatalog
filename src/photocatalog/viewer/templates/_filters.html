@@ -1,82 +1,90 @@
-{# The filter bar, shared by the grid and the folders page. The including page sets:
-   endpoint  - where the active-tag pills link to ('index' or 'folders')
+{# The right panel: the filters, in sections that fold. The including page sets:
+   endpoint  - where the active-filter pills link to ('index' or 'folders')
    extra     - query args that must survive a filter change (the open folder: {'at': '2024-03'})
-   reset_url - where "Reset" goes #}
-<form class="filters" method="get" role="search" aria-label="{{ t('a11y.filters') }}">
+   reset_url - where "Reset" goes
+   Tags are chosen in the tag search (a link per tag, see library.js); the ones already chosen
+   travel in hidden fields so that Apply keeps them. #}
+<form class="filters" id="filters" tabindex="-1" method="get" role="search" aria-label="{{ t('a11y.filters') }}">
   {% for key, value in extra.items() %}
     <input type="hidden" name="{{ key }}" value="{{ value }}">
   {% endfor %}
   {% if filters.nodate %}<input type="hidden" name="nodate" value="1">{% endif %}
   {% if filters.inferred %}<input type="hidden" name="inferred" value="1">{% endif %}
-  <input type="search" name="q" aria-label="{{ t('index.search_label') }}" placeholder="{{ t('index.search_placeholder') }}" value="{{ filters.q }}">
+  {% for tag in filters.tags %}<input type="hidden" name="tags" value="{{ tag }}">{% endfor %}
 
-  <select name="camera" aria-label="{{ t('index.camera_label') }}">
-    <option value="">{{ t('index.all_cameras') }}</option>
-    {% for c in cameras %}
-      <option value="{{ c }}" {% if c == filters.camera %}selected{% endif %}>{{ c }}</option>
-    {% endfor %}
-  </select>
+  <h2 class="panel-title">{{ t('a11y.filters') }}</h2>
 
-  <select name="color" aria-label="{{ t('index.color_label') }}">
-    <option value="">{{ t('index.all_colors') }}</option>
-    {% for c in colors %}
-      <option value="{{ c }}" {% if c == filters.color %}selected{% endif %}>{{ c }}</option>
-    {% endfor %}
-  </select>
+  <details class="fsec" open>
+    <summary>{{ t('lib.sec_search') }}</summary>
+    <label class="field">
+      <span class="field-label">{{ t('lib.search_field') }}</span>
+      <input type="search" name="q" placeholder="{{ t('index.search_placeholder') }}" value="{{ filters.q }}">
+    </label>
+  </details>
 
-  <select name="orientation" aria-label="{{ t('index.orientation_label') }}">
-    <option value="">{{ t('index.all_orientations') }}</option>
-    {% for o in ('landscape', 'portrait', 'square') %}
-      <option value="{{ o }}" {% if o == filters.orientation %}selected{% endif %}>{{ t('orientation.' + o) }}</option>
-    {% endfor %}
-  </select>
+  <details class="fsec" open>
+    <summary>{{ t('lib.sec_photo') }}</summary>
+    <label class="field">
+      <span class="field-label">{{ t('index.camera_label') }}</span>
+      <select name="camera">
+        <option value="">{{ t('index.all_cameras') }}</option>
+        {% for c in cameras %}
+          <option value="{{ c }}" {% if c == filters.camera %}selected{% endif %}>{{ c }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="field">
+      <span class="field-label">{{ t('index.color_label') }}</span>
+      <select name="color">
+        <option value="">{{ t('index.all_colors') }}</option>
+        {% for c in colors %}
+          <option value="{{ c }}" {% if c == filters.color %}selected{% endif %}>{{ c }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="field">
+      <span class="field-label">{{ t('index.orientation_label') }}</span>
+      <select name="orientation">
+        <option value="">{{ t('index.all_orientations') }}</option>
+        {% for o in ('landscape', 'portrait', 'square') %}
+          <option value="{{ o }}" {% if o == filters.orientation %}selected{% endif %}>{{ t('orientation.' + o) }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </details>
 
-  <span class="date-field"><input type="text" name="from" class="date-input" autocomplete="off" inputmode="numeric" aria-label="{{ t('index.date_from_label') }}" placeholder="{{ t('index.date_from') }}" value="{{ filters.from }}"></span>
-  <span class="date-field"><input type="text" name="to" class="date-input" autocomplete="off" inputmode="numeric" aria-label="{{ t('index.date_to_label') }}" placeholder="{{ t('index.date_to') }}" value="{{ filters.to }}"></span>
+  <details class="fsec" open>
+    <summary>{{ t('lib.sec_dates') }}</summary>
+    <label class="field">
+      <span class="field-label">{{ t('index.date_from_label') }}</span>
+      <span class="date-field"><input type="text" name="from" class="date-input" autocomplete="off" inputmode="numeric" placeholder="{{ t('index.date_from') }}" value="{{ filters.from }}"></span>
+    </label>
+    <label class="field">
+      <span class="field-label">{{ t('index.date_to_label') }}</span>
+      <span class="date-field"><input type="text" name="to" class="date-input" autocomplete="off" inputmode="numeric" placeholder="{{ t('index.date_to') }}" value="{{ filters.to }}"></span>
+    </label>
+  </details>
 
-  <div class="tag-filter">
-    <label class="tag-filter-label" for="tag-select">{{ t('index.tags_label') }}</label>
-    <select id="tag-select" name="tags" multiple size="4" aria-describedby="tag-hint">
-      {% for name in all_tags %}
-        <option value="{{ name }}" {% if name in filters.tags %}selected{% endif %}>{{ name }}</option>
-      {% endfor %}
-    </select>
-    <span class="tag-hint" id="tag-hint">{{ t('index.tags_hint') }}</span>
+  <details class="fsec" open>
+    <summary>{{ t('lib.sec_tags') }}</summary>
+    <label class="field">
+      <span class="field-label">{{ t('lib.tag_find_label') }}</span>
+      <input type="search" id="tag-search" autocomplete="off" aria-describedby="tag-status" placeholder="{{ t('lib.tag_find_placeholder') }}">
+    </label>
+    <p class="sr-only" id="tag-status" role="status" aria-live="polite"></p>
+    <ul class="tag-results" id="tag-results"></ul>
     <fieldset class="tag-mode">
-      <legend class="sr-only">{{ t('index.tag_mode_label') }}</legend>
+      <legend class="field-label">{{ t('index.tag_mode_label') }}</legend>
       <label><input type="radio" name="tag_mode" value="and" {% if filters.tag_mode == 'and' %}checked{% endif %}> {{ t('index.tag_mode_and') }}</label>
       <label><input type="radio" name="tag_mode" value="or" {% if filters.tag_mode == 'or' %}checked{% endif %}> {{ t('index.tag_mode_or') }}</label>
     </fieldset>
-  </div>
+  </details>
 
-  <button type="submit">{{ t('index.filter_button') }}</button>
-  <a class="reset" href="{{ reset_url }}">{{ t('index.reset') }}</a>
-  <a class="export-btn" href="{{ url_for('export_csv', **filters) }}">{{ t('index.export_button') }}</a>
+  <div class="panel-actions">
+    <button type="submit">{{ t('index.filter_button') }}</button>
+    <a class="reset" href="{{ reset_url }}">{{ t('index.reset') }}</a>
+  </div>
 </form>
-
-{% if filters.tags or filters.nodate or filters.inferred %}
-  <div class="active-tags" role="group" aria-label="{{ t('a11y.active_filters') }}">
-    {% for tag in filters.tags %}
-      {% set remaining = filters.tags | reject('equalto', tag) | list %}
-      <span class="active-tag">
-        {{ tag }}
-        <a href="{{ url_for(endpoint, **dict(filters, tags=remaining, **extra)) }}" aria-label="{{ t('index.remove_filter', name=tag) }}"><span aria-hidden="true">&times;</span></a>
-      </span>
-    {% endfor %}
-    {% if filters.nodate %}
-      <span class="active-tag">
-        {{ t('folders.undated') }}
-        <a href="{{ url_for(endpoint, **dict(filters, nodate='', **extra)) }}" aria-label="{{ t('index.remove_filter', name=t('folders.undated')) }}"><span aria-hidden="true">&times;</span></a>
-      </span>
-    {% endif %}
-    {% if filters.inferred %}
-      <span class="active-tag">
-        {{ t('index.guessed_pill') }}
-        <a href="{{ url_for(endpoint, **dict(filters, inferred='', **extra)) }}" aria-label="{{ t('index.remove_filter', name=t('index.guessed_pill')) }}"><span aria-hidden="true">&times;</span></a>
-      </span>
-    {% endif %}
-  </div>
-{% endif %}
 
 <script>
 window.CALENDAR_CONFIG = {
@@ -91,5 +99,13 @@ window.CALENDAR_CONFIG = {
   photo_many: {{ t('calendar.photo_many') | tojson }},
   dialog: {{ t('calendar.dialog') | tojson }},
 };
+window.TAGS_CONFIG = {
+  url: {{ url_for('tag_suggestions') | tojson }},
+  selected: {{ filters.tags | tojson }},
+  found: {{ t('lib.tag_found') | tojson }},
+  none: {{ t('lib.tag_none') | tojson }},
+  add: {{ t('lib.tag_add') | tojson }},
+};
 </script>
 <script src="{{ url_for('static', filename='calendar.js') }}"></script>
+<script src="{{ url_for('static', filename='library.js') }}"></script>

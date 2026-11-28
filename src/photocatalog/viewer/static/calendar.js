@@ -86,6 +86,7 @@
       this.input.parentElement.appendChild(this.pop);
       this.pop.addEventListener('mousedown', (e) => e.stopPropagation());
       this.pop.addEventListener('focusout', (e) => this.leave(e.relatedTarget));
+      this.pop.style.position = 'fixed';  // the filter panel scrolls and would clip a popup inside it
       this.render();
       loadCounts().then(() => {
         if (openPicker !== this) return;
@@ -94,6 +95,19 @@
         }
         this.render();
       });
+    }
+
+    // Put the popup under its input (above it when there is no room), inside the window.
+    place() {
+      if (!this.pop) return;
+      const box = this.input.getBoundingClientRect();
+      const width = this.pop.offsetWidth;
+      const height = this.pop.offsetHeight;
+      const left = Math.max(8, Math.min(box.left, window.innerWidth - width - 8));
+      const below = box.bottom + 4;
+      const top = below + height > window.innerHeight ? Math.max(8, box.top - height - 4) : below;
+      this.pop.style.left = left + 'px';
+      this.pop.style.top = top + 'px';
     }
 
     // Focus moved to `target` (null when it left the page): close unless it is still ours.
@@ -211,6 +225,7 @@
 
       pop.append(head, week, grid, foot);
       this.rendering = false;
+      this.place();
     }
   }
 
@@ -218,6 +233,10 @@
   const to = document.querySelector('input[name="to"]');
   if (!from || !to) return;
   const pickers = [new Picker(from, to), new Picker(to, from)];
+
+  const replace = () => { if (openPicker) openPicker.place(); };
+  window.addEventListener('resize', replace);
+  window.addEventListener('scroll', replace, true); // also the panel's own scrolling
 
   document.addEventListener('mousedown', (e) => {
     if (openPicker && !openPicker.pop.contains(e.target) && e.target !== openPicker.input) openPicker.close();

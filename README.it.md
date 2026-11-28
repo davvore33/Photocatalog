@@ -155,7 +155,7 @@ La velocità è misurata su questo computer con questo provider (la mediana dell
 
 ### Filtro multi-tag ed export CSV
 
-Il filtro tag è un multi-select (⌘/Ctrl+click per selezionarne più di uno) con toggle **AND / OR**: AND richiede tutti i tag selezionati sull'immagine, OR ne richiede almeno uno. I tag attivi compaiono anche come pillole rimuovibili. Aprire una foto e cliccare "Torna al catalogo" ora riporta esattamente alla vista filtrata/paginata di prima, invece di azzerarla.
+Il viewer è organizzato come una libreria fotografica: a sinistra il catalogo per tempo (anni, con i mesi dell'anno aperto e i giorni del mese aperto, ognuno col suo conteggio, che segue gli altri filtri), al centro le foto, a destra i filtri in sezioni richiudibili, e sotto le foto una barra con il conteggio, le pagine, un cursore per la dimensione delle miniature (lo ricorda il browser) e l'export CSV. I tag si scelgono in un campo di ricerca (scrivi, vedi i tag che corrispondono con quante foto hanno, ne scegli uno); un toggle **AND / OR** dice se servono tutti i tag scelti o almeno uno. I tag scelti compaiono come pillole rimuovibili sopra le foto. Aprire una foto e cliccare "Torna al catalogo" ora riporta esattamente alla vista filtrata/paginata di prima, invece di azzerarla.
 
 I campi **da / a** aprono calendari a comparsa: ogni giorno con foto ha un pallino la cui intensità cresce (in scala logaritmica) con il numero di foto, tenendo conto degli altri filtri attivi. Un clic su un giorno riempie il campo, **Azzera** lo svuota, Esc chiude; si può ancora scrivere una data o un mese (`2024-03`).
 

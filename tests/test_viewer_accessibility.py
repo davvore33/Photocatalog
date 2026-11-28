@@ -229,6 +229,7 @@ TEXT_ON = [
     ("fg", "bg"), ("fg", "bg-card"), ("muted", "bg"), ("muted", "bg-card"),
     ("danger", "bg"), ("danger", "bg-card"), ("danger", "danger-bg"), ("fg", "danger-bg"),
     ("warn", "warn-bg"), ("fg", "warn-bg"), ("fg", "info-bg"), ("muted", "info-bg"),
+    ("on-accent", "accent"),  # the filled buttons
 ]
 
 

@@ -1,3 +1,4 @@
+import calendar
 import csv
 import io
 import json
@@ -225,7 +226,6 @@ def _filter_options(conn: sqlite3.Connection) -> dict:
                 "WHERE dominant_color_name IS NOT NULL ORDER BY 1"
             )
         ],
-        "all_tags": [r["name"] for r in conn.execute("SELECT name FROM tags ORDER BY name")],
     }
 
 
@@ -338,6 +338,7 @@ def create_app(db_path: Path) -> Flask:
             page=page,
             total_pages=total_pages,
             filters=filters,
+            tree=date_tree(conn, filters),
             filtered=any(v for k, v in filters.items() if k != "tag_mode"),
             back_qs=request.query_string.decode(),
             **_filter_options(conn),
@@ -452,8 +453,124 @@ def create_app(db_path: Path) -> Flask:
             all_href=all_href,
             total=total,
             filters=filters,
+            tree=date_tree(conn, filters),
             **_filter_options(conn),
         )
+
+    def date_tree(conn: sqlite3.Connection, filters_in_view: dict) -> dict:
+        """The left panel: every year with its photo count; the open year shows its months and
+        the open month its days. "Open" and "current" come from the from/to filters, so the tree
+        is the grid's own state, not a second one. Counts follow every filter except the dates
+        (like the calendar), so choosing a day does not empty the tree."""
+        lang = current_lang()
+
+        def tr(key: str, **kw) -> str:
+            return i18n.translate(lang, key, **kw)
+
+        args = MultiDict(
+            (k, v) for k, v in request.args.items(multi=True) if k not in ("from", "to", "nodate", "page", "at")
+        )
+        where, params, filters = _parse_filters(args)
+        base = {
+            k: v
+            for k, v in filters.items()
+            if v not in ("", []) and k not in ("nodate", "from", "to") and not (k == "tag_mode" and not filters["tags"])
+        }
+        cur_from, cur_to = filters_in_view["from"], filters_in_view["to"]
+        nodate_now = bool(filters_in_view["nodate"])
+
+        def link(lo: str, hi: str) -> str:
+            return url_for("index", **{**base, "from": lo, "to": hi})
+
+        month_rows = conn.execute(
+            f"SELECT REPLACE(SUBSTR({_DATE_EXPR}, 1, 7), ':', '-') AS m, COUNT(*) AS n "
+            f"FROM images WHERE {where} AND {_DATE_OK} GROUP BY m HAVING LENGTH(m) = 7 ORDER BY m DESC",
+            params,
+        ).fetchall()
+        open_year = cur_from[:4] if re.match(r"^\d{4}", cur_from) else ""
+        open_month = cur_from[:7] if re.match(r"^\d{4}-\d{2}", cur_from) else ""
+
+        years: dict[str, dict] = {}
+        for row in month_rows:
+            y, m = row["m"][:4], row["m"][5:7]
+            year = years.setdefault(
+                y,
+                {
+                    "label": y,
+                    "count": 0,
+                    "href": link(f"{y}-01-01", f"{y}-12-31"),
+                    "current": cur_from == f"{y}-01-01" and cur_to == f"{y}-12-31",
+                    "open": y == open_year,
+                    "children": [],
+                },
+            )
+            year["count"] += row["n"]
+            last = calendar.monthrange(int(y), int(m))[1] if 1 <= int(m) <= 12 else 28
+            year["children"].append(
+                {
+                    "label": _month_name(tr, int(m)),
+                    "count": row["n"],
+                    "href": link(f"{y}-{m}-01", f"{y}-{m}-{last:02d}"),
+                    "current": cur_from == f"{y}-{m}-01" and cur_to == f"{y}-{m}-{last:02d}",
+                    "open": row["m"] == open_month,
+                    "children": [],
+                }
+            )
+        if open_month:
+            day_rows = conn.execute(
+                f"SELECT REPLACE(SUBSTR({_DATE_EXPR}, 1, 10), ':', '-') AS d, COUNT(*) AS n "
+                f"FROM images WHERE {where} AND {_DATE_OK} "
+                f"AND REPLACE(SUBSTR({_DATE_EXPR}, 1, 7), ':', '-') = ? GROUP BY d ORDER BY d",
+                [*params, open_month],
+            ).fetchall()
+            for year in years.values():
+                for month in year["children"]:
+                    if month["open"]:
+                        month["children"] = [
+                            {
+                                "label": f"{int(r['d'][8:10])} {_month_name(tr, int(r['d'][5:7]), capitalize=False)}",
+                                "count": r["n"],
+                                "href": link(r["d"], r["d"]),
+                                "current": cur_from == r["d"] and cur_to == r["d"],
+                                "children": [],
+                            }
+                            for r in day_rows
+                            if len(r["d"]) == 10
+                        ]
+
+        dated = sum(y["count"] for y in years.values())
+        undated_n = conn.execute(
+            f"SELECT COUNT(*) AS n FROM images WHERE {where} AND NOT {_DATE_OK}", params
+        ).fetchone()["n"]
+        return {
+            "all": {
+                "count": dated + undated_n,
+                "href": url_for("index", **base),
+                "current": not (cur_from or cur_to or nodate_now),
+            },
+            "years": list(years.values()),
+            "undated": {
+                "count": undated_n,
+                "href": url_for("index", **{**base, "nodate": "1"}),
+                "current": nodate_now,
+            }
+            if undated_n
+            else None,
+        }
+
+    @app.route("/api/tags")
+    def tag_suggestions():
+        """Tags matching what the user typed, most used first (the filter panel's tag search).
+        Counts are over the whole catalog, not the current filters: a suggestion must not
+        disappear because another filter is on."""
+        q = request.args.get("q", "").strip()[:80]
+        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        rows = get_conn().execute(
+            "SELECT t.name AS name, COUNT(*) AS n FROM tags t JOIN image_tags it ON it.tag_id = t.id "
+            "WHERE t.name LIKE ? ESCAPE '\\' GROUP BY t.id ORDER BY n DESC, t.name LIMIT 24",
+            (f"%{escaped}%",),
+        ).fetchall()
+        return jsonify([{"name": r["name"], "n": r["n"]} for r in rows])
 
     @app.route("/api/day-counts")
     def day_counts():
