@@ -13,7 +13,7 @@ Photocatalog catalogs and makes searchable the photos **already on disk**, witho
 
 | ID | Invariant | Today |
 |---|---|---|
-| INV-1 | **Local by default.** Nothing leaves the user's machine unless the user has explicitly set up a remote inference provider, after reading what is sent (FR-20 to FR-26). There is never telemetry. Even with a remote provider, only the downscaled image and the prompt are sent: never paths, EXIF or GPS. | 🟡 (the request carries only a resized, re-encoded JPEG: no EXIF, GPS or path; opt-in remote providers do not exist yet) |
+| INV-1 | **Local by default.** Nothing leaves the user's machine unless the user has explicitly set up a remote inference provider, after reading what is sent (FR-20 to FR-26). There is never telemetry. Even with a remote provider, only the downscaled image and the prompt are sent: never paths, EXIF or GPS. | 🟡 (the request carries only a resized, re-encoded JPEG: no EXIF, GPS or path; a remote provider is refused until the user consented to that endpoint) |
 | INV-2 | **Originals are read-only.** The software never modifies, moves, renames or deletes the user's files. Opening them or revealing them in the file manager is allowed. | ✅ |
 | INV-3 | **Backup before bulk writes.** Any operation that rewrites or deletes catalog data in bulk first makes a safety copy. | ✅ (`tags`, `dates`, `prune`, `compact`) |
 | INV-4 | **Derived data never poses as real data.** Estimated values (guessed dates) are always labeled, filterable, and never overwrite the original. | ✅ |
@@ -50,10 +50,10 @@ Image editing · import/copy into a managed library · sync or cloud storage · 
 ### Inference providers
 | ID | Requirement | P | Today |
 |---|---|---|---|
-| FR-20 | **Interchangeable provider:** Ollama (same machine), Ollama on another computer, and remote vision APIs, behind one interface. Which APIs: see Q-4. | M | 🟡 (the interface exists, `providers.py`, with Ollama behind it; no remote provider yet) |
-| FR-21 | **Consent when the provider is added:** the screen where the user enters an API endpoint/key states, in plain words, where the data goes and exactly what is sent (downscaled image + prompt; never path, EXIF or GPS). Adding the provider is the consent; there is no prompt on every run. | M | ❌ |
+| FR-20 | **Interchangeable provider:** Ollama (same machine), Ollama on another computer, and remote vision APIs, behind one interface. Which APIs: see Q-4. | M | ✅ (`providers.py`: Ollama and any OpenAI-compatible endpoint; others only after Q-4) |
+| FR-21 | **Consent when the provider is added:** the screen where the user enters an API endpoint/key states, in plain words, where the data goes and exactly what is sent (downscaled image + prompt; never path, EXIF or GPS). Adding the provider is the consent; there is no prompt on every run. | M | 🟡 (`photocatalog provider setup` in the terminal, consent recorded per endpoint; the in-browser screen comes with Phase 3) |
 | FR-22 | **Time and cost warning before every tagging run:** estimated seconds per photo **measured on this machine/provider** from a sample, number of photos, total time, and total cost for paid APIs, plus which provider and how many photos will be sent to it; the user confirms before it starts. The estimate is not guessed from a table: tagging time cannot be worked around, only announced. | M | 🟡 (per-model speed stats exist, no pre-run warning) |
-| FR-23 | **API keys stored in the OS keyring**, never in plain text in the profile or logs. | M | ❌ |
+| FR-23 | **API keys stored in the OS keyring**, never in plain text in the profile or logs. | M | ✅ (`keystore.py`; with no keyring, storing is refused and `PHOTOCATALOG_API_KEY` is the alternative) |
 | FR-24 | Concurrency configurable per provider: sequential by default for a single local model, parallel allowed for remote APIs (the current "keep stage B sequential" rule is measured on Ollama only). Respect provider rate limits with retry/backoff. | S | ❌ |
 | FR-25 | **Short in-app guide** on getting and entering an API key and on what is sent. It stays provider-agnostic or links to the provider's own documentation, so it does not rot when their UIs change. | S | ❌ |
 | FR-26 | Folders can be marked **local only** and are never sent to a remote provider (client work under NDA). Pending Q-5. | C | ❌ |

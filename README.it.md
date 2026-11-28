@@ -105,6 +105,22 @@ Un'impostazione sbagliata o con il tipo errato è un errore che la nomina: non v
 
 Il catalogo porta una versione dello schema. Aprirne uno scritto da una versione precedente lo aggiorna da solo, dopo averne salvato una copia accanto (`catalog.db.bak-<data>-pre-schema-N`); uno scritto da una versione *più recente* viene rifiutato senza toccarlo.
 
+### Taggare con un servizio remoto
+
+Di default le foto sono taggate da Ollama, sul tuo computer o su un altro tuo, e non escono dalla tua rete. Per usare invece un servizio che parla l'API chat di OpenAI (OpenAI stesso, oppure LM Studio, vLLM, OpenRouter...), aggiungi al file delle impostazioni:
+
+```toml
+[provider]
+kind = "openai"
+base_url = "https://api.openai.com/v1"
+# structured_output = "json_object"   # oppure "none", per i server che rifiutano il "json_schema" di default
+
+[tagging]
+model = "gpt-4o-mini"    # il nome del modello che quel servizio conosce
+```
+
+poi esegui `photocatalog provider setup`. Dice in parole semplici cosa viene inviato (la foto ridotta a 896 px al massimo e ricodificata, più le istruzioni di tagging; mai nome o cartella del file, EXIF o GPS), ti chiede di acconsentire e salva la chiave API nel portachiavi del sistema: mai nel file delle impostazioni né in un log. Il consenso vale solo per quell'indirizzo e, finché non lo dai, non viene inviato nulla. Dove il sistema non ha un portachiavi, salvare la chiave viene rifiutato (niente in chiaro); imposta invece `PHOTOCATALOG_API_KEY` nell'ambiente. Per un server sulla tua rete che non vuole chiave: `photocatalog provider setup --no-key`. `photocatalog provider status` mostra cosa è in uso; `photocatalog provider forget` toglie chiave e consenso. Il servizio decide da sé cosa conserva e quanto costa: leggi le sue regole prima di acconsentire.
+
 ### Filtro multi-tag ed export CSV
 
 Il filtro tag è un multi-select (⌘/Ctrl+click per selezionarne più di uno) con toggle **AND / OR**: AND richiede tutti i tag selezionati sull'immagine, OR ne richiede almeno uno. I tag attivi compaiono anche come pillole rimuovibili. Aprire una foto e cliccare "Torna al catalogo" ora riporta esattamente alla vista filtrata/paginata di prima, invece di azzerarla.

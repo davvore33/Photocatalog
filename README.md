@@ -105,6 +105,22 @@ A misspelled or mistyped setting is an error that names it; it is never ignored.
 
 The catalog carries a schema version. Opening one made by an older version upgrades it automatically, after saving a copy next to it (`catalog.db.bak-<timestamp>-pre-schema-N`); one made by a *newer* version is refused untouched.
 
+### Tagging with a remote service
+
+By default photos are tagged by Ollama, on your machine or another computer of yours, and never leave your network. To use a service speaking the OpenAI chat API instead (OpenAI, or LM Studio, vLLM, OpenRouter...), add to the settings file:
+
+```toml
+[provider]
+kind = "openai"
+base_url = "https://api.openai.com/v1"
+# structured_output = "json_object"   # or "none", for servers that reject the default "json_schema"
+
+[tagging]
+model = "gpt-4o-mini"    # the model name that service knows
+```
+
+then run `photocatalog provider setup`. It says in plain words what is sent (the photo shrunk to at most 896 px and re-encoded, plus the tagging instructions; never the file name or folder, EXIF or GPS), asks you to agree, and stores the API key in the system keyring: never in the settings file or in a log. Agreeing is recorded for that address only, and until you do, nothing is sent. Where the system has no keyring, storing a key is refused (nothing is written in plain text); set `PHOTOCATALOG_API_KEY` in the environment instead. A server on your own network that needs no key: `photocatalog provider setup --no-key`. `photocatalog provider status` shows what is in use; `photocatalog provider forget` removes the key and the agreement. The service sets its own rules for what it keeps and what it charges: read them before agreeing.
+
 ### Multi-tag filtering and CSV export
 
 The tag filter is a multi-select (⌘/Ctrl-click to pick several) with an **AND / OR** toggle: AND requires every selected tag on the image, OR requires at least one. Selected tags also show as removable pills. Opening a photo and clicking "Back to catalog" now returns to that exact filtered/paginated view instead of resetting it.
