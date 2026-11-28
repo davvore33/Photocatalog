@@ -21,6 +21,19 @@ PROMPT = (
     "Use singular nouns. Answer immediately with the JSON only; do not reason step by step."
 )
 
+
+
+def build_prompt() -> str:
+    """The profile's own prompt if it has one; else PROMPT, told to write the tags in the
+    configured language. English adds nothing, so the default prompt is exactly PROMPT."""
+    if config.PROMPT_OVERRIDE:
+        return config.PROMPT_OVERRIDE
+    language = config.TAG_LANGUAGE.strip()
+    if language.lower() in ("english", "en", ""):
+        return PROMPT
+    return f"{PROMPT} Write the tags in {language}."
+
+
 _JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
 
 # Passed as Ollama's `format` so the reply is constrained to {"tags": [...]}. Plain `"json"` only
@@ -103,7 +116,7 @@ def generate_tags(
 
     payload = {
         "model": model,
-        "messages": [{"role": "user", "content": PROMPT, "images": [image_b64]}],
+        "messages": [{"role": "user", "content": build_prompt(), "images": [image_b64]}],
         "format": TAGS_SCHEMA,
         "options": {"num_ctx": config.VISION_NUM_CTX},
         "stream": False,

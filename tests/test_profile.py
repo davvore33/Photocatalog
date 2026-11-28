@@ -177,3 +177,15 @@ def test_the_example_profile_is_valid_and_carries_the_authors_setup():
     assert loaded["tagging"]["model"] == "qwen3-vl:8b-instruct"
     assert loaded["tags"]["aliases"]["demonstration"] == "protest"
     assert len(loaded["tags"]["aliases"]) == 14  # what CURATED_ALIASES held
+
+
+def test_the_default_prompt_is_unchanged_and_other_languages_are_asked_for(monkeypatch):
+    assert vision.build_prompt() == vision.PROMPT  # behaviour-preserving for English
+    monkeypatch.setattr(config, "TAG_LANGUAGE", "Italian")
+    assert vision.build_prompt() == vision.PROMPT + " Write the tags in Italian."
+
+
+def test_a_profile_prompt_replaces_the_built_in_one(monkeypatch):
+    monkeypatch.setattr(config, "PROMPT_OVERRIDE", 'Return {"tags": [...]} for this photo.')
+    monkeypatch.setattr(config, "TAG_LANGUAGE", "Italian")
+    assert vision.build_prompt() == 'Return {"tags": [...]} for this photo.'
