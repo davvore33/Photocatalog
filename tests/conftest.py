@@ -15,6 +15,17 @@ def _isolate_data_dir(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_profile(_isolate_data_dir, tmp_path_factory, monkeypatch):
+    """Never read the real settings file, and undo whatever a test's profile put into config."""
+    monkeypatch.setenv(config.PROFILE_ENV, str(tmp_path_factory.mktemp("no-profile") / "config.toml"))
+    monkeypatch.delenv(config.DATA_DIR_ENV, raising=False)
+    snapshot = {name: value for name, value in vars(config).items() if name.isupper()}
+    yield
+    for name, value in snapshot.items():
+        setattr(config, name, value)
+
+
+@pytest.fixture(autouse=True)
 def _restore_logging():
     """cli.main() and create_app() install root log handlers (one bound to pytest's stderr
     capture, closed after the test); undo that so tests can't break each other."""

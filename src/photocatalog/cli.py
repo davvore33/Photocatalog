@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import config, dates, db, exif_extract, logging_setup, scanner, tags, vision
+from . import config, dates, db, exif_extract, logging_setup, profile, scanner, tags, vision
 
 logger = logging.getLogger(__name__)
 
@@ -453,11 +453,32 @@ def build_parser() -> argparse.ArgumentParser:
     clear_p.add_argument("--db", default=str(config.DEFAULT_DB_PATH))
     dates_p.set_defaults(func=cmd_dates)
 
+    paths_p = subparsers.add_parser("paths", help="Show where the settings file, catalog, thumbnails and logs are")
+    paths_p.set_defaults(func=cmd_paths)
+
     return parser
 
 
+def cmd_paths(args: argparse.Namespace) -> int:
+    print(f"settings file: {config.profile_path()}  ({'found' if config.profile_path().is_file() else 'not created'})")
+    print(f"data folder:   {config.DATA_DIR}")
+    print(f"catalog:       {config.DEFAULT_DB_PATH}")
+    print(f"thumbnails:    {config.THUMBNAILS_DIR}")
+    print(f"logs:          {config.LOG_DIR}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    logging_setup.setup_logging()
+    try:
+        profile.load_and_apply()  # before the parser: its --db and --model defaults come from it
+    except profile.ProfileError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    try:
+        logging_setup.setup_logging()
+    except OSError as exc:
+        print(f"error: cannot write to the data folder {config.DATA_DIR}: {exc}", file=sys.stderr)
+        return 2
     parser = build_parser()
     args = parser.parse_args(argv)
     return args.func(args)

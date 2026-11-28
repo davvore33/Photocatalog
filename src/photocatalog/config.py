@@ -1,10 +1,64 @@
+import os
+import sys
 from pathlib import Path
 
-DATA_DIR = Path.home() / ".photocatalog"
-DEFAULT_DB_PATH = DATA_DIR / "catalog.db"
-THUMBNAILS_DIR = DATA_DIR / "thumbnails"
-LOG_DIR = DATA_DIR / "logs"
-LOG_FILE = LOG_DIR / "photocatalog.log"
+APP_NAME = "photocatalog"
+DATA_DIR_ENV = "PHOTOCATALOG_DATA_DIR"
+PROFILE_ENV = "PHOTOCATALOG_CONFIG"
+
+
+def legacy_data_dir() -> Path:
+    """Where versions before the profile kept everything. An existing one is kept, never moved."""
+    return Path.home() / ".photocatalog"
+
+
+def standard_data_dir() -> Path:
+    """The OS's own place for application data (catalog, thumbnails, logs)."""
+    home = Path.home()
+    if sys.platform == "darwin":
+        return home / "Library" / "Application Support" / "Photocatalog"
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local") / "Photocatalog"
+    return Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share") / APP_NAME
+
+
+def standard_config_dir() -> Path:
+    """The OS's own place for the user's settings file."""
+    home = Path.home()
+    if sys.platform == "darwin":
+        return home / "Library" / "Application Support" / "Photocatalog"
+    if sys.platform == "win32":
+        return Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming") / "Photocatalog"
+    return Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / APP_NAME
+
+
+def profile_path() -> Path:
+    """The settings file (it may not exist: everything has a default)."""
+    override = os.environ.get(PROFILE_ENV)
+    return Path(override).expanduser() if override else standard_config_dir() / "config.toml"
+
+
+def default_data_dir() -> Path:
+    """Environment variable, else an existing legacy ``~/.photocatalog`` (so nobody's catalog is
+    stranded), else the OS standard location. The profile's ``data_dir`` is applied on top."""
+    override = os.environ.get(DATA_DIR_ENV)
+    if override:
+        return Path(override).expanduser()
+    legacy = legacy_data_dir()
+    return legacy if legacy.is_dir() else standard_data_dir()
+
+
+def set_data_dir(path: Path) -> None:
+    """Point the catalog, thumbnails and logs at ``path`` (they all live under it)."""
+    global DATA_DIR, DEFAULT_DB_PATH, THUMBNAILS_DIR, LOG_DIR, LOG_FILE
+    DATA_DIR = Path(path)
+    DEFAULT_DB_PATH = DATA_DIR / "catalog.db"
+    THUMBNAILS_DIR = DATA_DIR / "thumbnails"
+    LOG_DIR = DATA_DIR / "logs"
+    LOG_FILE = LOG_DIR / "photocatalog.log"
+
+
+set_data_dir(default_data_dir())
 LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_BACKUP_COUNT = 3
 
@@ -21,6 +75,15 @@ VISION_NUM_CTX = 8192
 # Longest side of the JPEG sent to the vision model, and its quality.
 VISION_IMAGE_MAX_DIMENSION = 896
 VISION_IMAGE_QUALITY = 85
+
+# Settings a profile (profile.py) can change; the defaults are neutral, nothing here is anyone's habit.
+UI_LANGUAGE = None  # None: follow the browser, falling back to Italian
+TAG_LANGUAGE = "English"  # the language the model writes tags in
+PROMPT_OVERRIDE = None  # a complete replacement for vision.PROMPT
+TAG_ALIASES: dict[str, str] = {}  # synonym -> canonical tag, merged by `tags consolidate`
+DATE_SOURCES = None  # None: every source (`dates infer` is only ever run on request)
+DATE_FILENAME_PATTERNS: list[str] = []  # extra regexes with three groups: year, month, day
+DATE_CAMERAS: dict[str, str] = {}  # folder name -> camera model, for folders with no dated photo
 
 THUMBNAIL_SIZE = (320, 320)
 

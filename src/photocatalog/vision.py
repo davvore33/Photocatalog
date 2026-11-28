@@ -89,10 +89,13 @@ def _parse_tags(content: str) -> list[str]:
 
 def generate_tags(
     path: Path,
-    model: str = config.DEFAULT_VISION_MODEL,
-    ollama_url: str = config.OLLAMA_URL,
+    model: str | None = None,
+    ollama_url: str | None = None,
 ) -> tuple[list[str], str]:
-    """Call Ollama's vision model on the image. Returns (tags, raw_response_text)."""
+    """Call Ollama's vision model on the image. Returns (tags, raw_response_text). Model and URL
+    default to the profile's (read now, not at import, so a profile loaded later still applies)."""
+    model = model or config.DEFAULT_VISION_MODEL
+    ollama_url = ollama_url or config.OLLAMA_URL
     try:
         image_b64 = _prepare_image_b64(path)
     except OSError as exc:
