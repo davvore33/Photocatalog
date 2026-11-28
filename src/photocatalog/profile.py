@@ -73,6 +73,11 @@ def load(path: Path | None = None) -> dict:
         _check_strings(data.get("dates", {}).get("cameras", {}), "dates.cameras", pairs=True)
         _check_strings(data.get("dates", {}).get("filename_patterns", []), "dates.filename_patterns", pairs=False)
         _check_strings(data.get("dates", {}).get("sources", []), "dates.sources", pairs=False)
+        from .dates import ALL_SOURCES
+
+        for source in data.get("dates", {}).get("sources", []):
+            if source not in ALL_SOURCES:
+                raise ProfileError(f"dates.sources has {source!r}; the sources are {', '.join(ALL_SOURCES)}")
         for pattern in data.get("dates", {}).get("filename_patterns", []):
             try:
                 if re.compile(pattern).groups != 3:

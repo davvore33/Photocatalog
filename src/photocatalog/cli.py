@@ -291,7 +291,7 @@ def cmd_dates(args: argparse.Namespace) -> int:
         if "original" in sources and not originals:
             sources = tuple(s for s in sources if s != "original")
 
-        cameras = {}
+        cameras = dict(config.DATE_CAMERAS)  # the profile's; --camera on the command line wins
         for spec in args.camera:
             folder, sep, model = spec.partition("=")
             if not sep or not folder.strip("/ ") or not model.strip():
@@ -440,7 +440,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="sequence source: accept a photo whose neighbouring dated shots are up to DAYS apart and use the nearer "
         "one's day (default 0: both must share the day, which is exact)",
     )
-    infer_p.add_argument("--sources", nargs="+", choices=list(dates.ALL_SOURCES), default=list(dates.ALL_SOURCES))
+    infer_p.add_argument("--sources", nargs="+", choices=list(dates.ALL_SOURCES), default=list(config.DATE_SOURCES or dates.ALL_SOURCES))
     infer_p.add_argument(
         "--include-unchecked",
         action="store_true",

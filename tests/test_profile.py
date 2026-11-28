@@ -189,3 +189,40 @@ def test_a_profile_prompt_replaces_the_built_in_one(monkeypatch):
     monkeypatch.setattr(config, "PROMPT_OVERRIDE", 'Return {"tags": [...]} for this photo.')
     monkeypatch.setattr(config, "TAG_LANGUAGE", "Italian")
     assert vision.build_prompt() == 'Return {"tags": [...]} for this photo.'
+
+
+def test_a_profile_filename_pattern_dates_photos_named_the_users_way(monkeypatch):
+    from photocatalog import dates
+
+    assert dates.date_from_filename("shoot-2021-03-15-final.jpg") == "2021:03:15"  # built in
+    assert dates.date_from_filename("IMG_15032021.jpg") is None  # day-first digits: not built in
+    # the groups of a profile pattern are year, month, day, in that order
+    monkeypatch.setattr(config, "DATE_FILENAME_PATTERNS", [r"IMG_(\d{4})(\d\d)(\d\d)x"])
+    assert dates.date_from_filename("IMG_20210315x.jpg") == "2021:03:15"
+    assert dates.date_from_filename("shoot-2021-03-15-final.jpg") == "2021:03:15"  # built in still works
+
+
+def test_unknown_date_sources_in_a_profile_are_refused(tmp_path):
+    path = _write(tmp_path, '[dates]\nsources = ["filename", "psychic"]')
+    with pytest.raises(profile.ProfileError, match="'psychic'"):
+        profile.load(path)
+
+
+def test_profile_cameras_and_sources_feed_dates_infer(tmp_path, monkeypatch):
+    monkeypatch.setenv(config.PROFILE_ENV, str(_write(tmp_path, '[dates]\nsources = ["filename"]\n[dates.cameras]\n"Canon M50" = "EOS M50"')))
+    profile.load_and_apply()
+    parser = cli.build_parser()
+    args = parser.parse_args(["dates", "infer"])
+    assert args.sources == ["filename"]
+    seen = {}
+
+    def fake_plan(conn, **kwargs):
+        seen.update(kwargs)
+        raise SystemExit
+
+    from photocatalog import db
+
+    db.connect(tmp_path / "c.db").close()
+    with patch("photocatalog.dates.plan_inference", side_effect=fake_plan), pytest.raises(SystemExit):
+        cli.main(["dates", "infer", "--db", str(tmp_path / "c.db"), "--camera", "Sony A6400=ILCE-6400"])
+    assert seen["cameras"] == {"Canon M50": "EOS M50", "Sony A6400": "ILCE-6400"}

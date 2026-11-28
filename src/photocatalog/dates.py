@@ -75,10 +75,17 @@ def normalize_day(value: str | None) -> str | None:
     return day if _DAY_RE.match(day) else None
 
 
+def _filename_patterns() -> list[re.Pattern]:
+    """The user's own patterns (profile ``filename_patterns``: three groups, year month day) come
+    first, then the two common ones built in."""
+    mine = [re.compile(p) for p in config.DATE_FILENAME_PATTERNS]
+    return mine + _NAME_DATE_PATTERNS
+
+
 def date_from_filename(name: str) -> str | None:
     """A calendar-valid 'YYYY:MM:DD' written in the file name, else None."""
     this_year = date.today().year
-    for pattern in _NAME_DATE_PATTERNS:
+    for pattern in _filename_patterns():
         for match in pattern.finditer(name):
             year, month, day = (int(g) for g in match.groups())
             try:
