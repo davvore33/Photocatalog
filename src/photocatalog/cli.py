@@ -464,14 +464,39 @@ def build_parser() -> argparse.ArgumentParser:
     setup_p = provider_sub.add_parser("setup", help="Agree to send photos to the provider in the settings file and store its key")
     setup_p.add_argument("--yes", action="store_true", help="agree without being asked (scripts)")
     setup_p.add_argument("--no-key", action="store_true", help="the server needs no key (e.g. one on your own network)")
-    provider_sub.add_parser("forget", help="Remove the stored key and the consent for the provider in the settings file")
+    forget_p = provider_sub.add_parser("forget", help="Remove the stored key and the consent for a provider")
+    forget_p.add_argument("--url", help="the address to forget (default: the one in the settings file)")
     provider_p.set_defaults(func=cmd_provider)
 
     return parser
 
 
+def _forget_provider(args: argparse.Namespace) -> int:
+    urls = [args.url.rstrip("/")] if args.url else [config.PROVIDER_URL] if config.PROVIDER_URL else []
+    if not urls:
+        known = providers.recorded_endpoints()
+        if not known:
+            print("nothing to forget: no remote provider was ever set up")
+            return 0
+        print("name the address to forget with --url; set up so far:\n  " + "\n  ".join(known), file=sys.stderr)
+        return 1
+    status = 0
+    for url in urls:
+        providers.forget_consent(url)  # first: without consent nothing is sent anyway
+        try:
+            keystore.delete(url)
+        except keystore.KeyStoreUnavailable as exc:
+            print(f"error: the consent for {url} is removed, but its key may still be in the keyring: {exc}", file=sys.stderr)
+            status = 1
+            continue
+        print(f"removed the stored key and the consent for {url}")
+    return status
+
+
 def cmd_provider(args: argparse.Namespace) -> int:
     kind, url = config.PROVIDER_KIND, config.PROVIDER_URL
+    if args.provider_command == "forget":
+        return _forget_provider(args)
     if kind != "openai":
         print(f"provider: Ollama at {config.OLLAMA_URL} (photos stay on your machine or network)")
         if args.provider_command != "status":
@@ -485,29 +510,28 @@ def cmd_provider(args: argparse.Namespace) -> int:
         print(f"agreed to send photos there: {'yes' if agreed else 'no (run: photocatalog provider setup)'}")
         print(f"API key from: {keystore.where(url)}")
         return 0
-    if args.provider_command == "forget":
-        keystore.delete(url)
-        providers.forget_consent(url)
-        print(f"removed the stored key and the consent for {url}")
-        return 0
     # setup
     print(providers.disclosure(url))
-    if not args.yes:
-        if input("Type 'yes' to agree and send photos there: ").strip().lower() != "yes":
+    try:
+        if not args.yes and input("Type 'yes' to agree and send photos there: ").strip().lower() != "yes":
             print("not agreed; nothing was stored", file=sys.stderr)
             return 1
-    if not args.no_key and not os.environ.get(keystore.KEY_ENV):
-        import getpass
+        ask_for_key = not args.no_key and not args.yes and sys.stdin.isatty()
+        if ask_for_key:
+            import getpass
 
-        key = getpass.getpass("API key (it is stored in the system keyring; Enter for none): ").strip()
-        if key:
-            try:
+            key = getpass.getpass("API key (it is stored in the system keyring; Enter for none): ").strip()
+            if key:
                 keystore.set_key(url, key)
-            except keystore.KeyStoreUnavailable as exc:
-                print(f"error: {exc}", file=sys.stderr)
-                return 1
+    except (EOFError, KeyboardInterrupt):
+        print("\nstopped; nothing was agreed", file=sys.stderr)
+        return 1
+    except keystore.KeyStoreUnavailable as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     providers.record_consent(kind, url)
     print(f"ready: photos will be sent to {url}")
+    print(f"API key from: {keystore.where(url)}" + ("" if keystore.get(url) else "  (a server that needs one will refuse: run again without --yes, or set the variable)"))
     return 0
 
 

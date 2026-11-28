@@ -177,6 +177,8 @@ def test_the_provider_gets_the_key_stored_for_its_endpoint(monkeypatch, _keyring
     keystore.set_key(URL, "sk-stored")
     assert providers.default_provider().api_key == "sk-stored"
     monkeypatch.setenv(keystore.KEY_ENV, "sk-env")
+    assert providers.default_provider().api_key == "sk-stored"  # what was stored for this address wins
+    _keyring.items.clear()
     assert providers.default_provider().api_key == "sk-env"
 
 
@@ -246,6 +248,7 @@ def test_setup_asks_first_and_stores_nothing_if_declined(monkeypatch, capsys, _k
 
 def test_setup_records_consent_and_keeps_the_key_in_the_keyring_only(monkeypatch, capsys, _keyring):
     _configure(monkeypatch)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda prompt="": "yes")
     monkeypatch.setattr("getpass.getpass", lambda prompt="": "sk-secret")
     assert cli.main(["provider", "setup"]) == 0
@@ -262,18 +265,29 @@ def test_setup_records_consent_and_keeps_the_key_in_the_keyring_only(monkeypatch
 def test_setup_without_a_keyring_stores_no_key_and_no_consent(monkeypatch, capsys):
     _configure(monkeypatch)
     keyring.set_keyring(fail.Keyring())
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "yes")
     monkeypatch.setattr("getpass.getpass", lambda prompt="": "sk-secret")
-    assert cli.main(["provider", "setup", "--yes"]) == 1
+    assert cli.main(["provider", "setup"]) == 1
     assert keystore.KEY_ENV in capsys.readouterr().err
     assert not providers.has_consent("openai", URL)
 
 
-def test_setup_with_the_key_in_the_environment_asks_for_no_key(monkeypatch, capsys):
+def test_setup_with_yes_never_prompts_and_says_where_the_key_will_come_from(monkeypatch, capsys):
     _configure(monkeypatch)
     monkeypatch.setenv(keystore.KEY_ENV, "sk-env")
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     monkeypatch.setattr("getpass.getpass", lambda prompt="": pytest.fail("must not ask"))
     assert cli.main(["provider", "setup", "--yes"]) == 0
     assert providers.has_consent("openai", URL)
+    assert "environment variable" in capsys.readouterr().out
+
+
+def test_setup_interrupted_agrees_to_nothing(monkeypatch, capsys):
+    _configure(monkeypatch)
+    monkeypatch.setattr("builtins.input", lambda prompt="": (_ for _ in ()).throw(EOFError()))
+    assert cli.main(["provider", "setup"]) == 1
+    assert not providers.has_consent("openai", URL)
 
 
 def test_forget_removes_both(monkeypatch, capsys, _keyring):
@@ -288,3 +302,99 @@ def test_provider_commands_with_ollama_say_there_is_nothing_to_set_up(capsys):
     assert cli.main(["provider", "status"]) == 0
     assert "Ollama" in capsys.readouterr().out
     assert cli.main(["provider", "setup"]) == 1
+
+
+# --- review follow-ups ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("status, text", [(402, ""), (429, '{"error": {"code": "insufficient_quota"}}')])
+def test_an_account_out_of_credit_stops_the_run_instead_of_failing_every_photo(photo, status, text):
+    with patch("photocatalog.providers.requests.post", return_value=_reply(status, text=text)) as post:
+        with pytest.raises(vision.VisionUnavailable, match="credit or quota"):
+            vision.generate_tags(photo, provider=providers.OpenAIProvider(URL))
+    assert post.call_count == 1
+
+
+def test_a_plain_rate_limit_waits_as_long_as_the_server_asks(photo):
+    reply = _reply(429, text="slow down")
+    reply.headers = {"Retry-After": "7"}
+    with patch("photocatalog.providers.requests.post", return_value=reply), \
+            patch("photocatalog.providers.time.sleep") as sleep:
+        with pytest.raises(vision.VisionError):
+            vision.generate_tags(photo, provider=providers.OpenAIProvider(URL))
+    assert sleep.call_args_list[0].args == (7.0,)
+
+
+@pytest.mark.parametrize("status", [301, 307, 308])
+def test_a_redirect_is_not_followed_so_the_photo_goes_only_where_consent_was_given(photo, status):
+    with patch("photocatalog.providers.requests.post", return_value=_reply(status)) as post:
+        with pytest.raises(vision.VisionUnavailable, match="redirected"):
+            vision.generate_tags(photo, provider=providers.OpenAIProvider(URL))
+    assert post.call_args.kwargs["allow_redirects"] is False and post.call_count == 1
+
+
+@pytest.mark.parametrize("url, cleartext", [
+    ("https://api.example.com/v1", False),
+    ("http://localhost:1234/v1", False),
+    ("http://127.0.0.1:8000/v1", False),
+    ("http://192.168.1.20:8000/v1", False),
+    ("http://studio.local:1234/v1", False),
+    ("http://gateway/v1", False),
+    ("http://api.example.com/v1", True),
+    ("http://8.8.8.8/v1", True),
+])
+def test_plain_http_is_only_for_your_own_machine_or_network(url, cleartext):
+    assert providers.is_cleartext_remote(url) is cleartext
+
+
+def test_the_profile_refuses_plain_http_to_the_internet(tmp_path):
+    text = '[provider]\nkind = "openai"\nbase_url = "http://api.example.com/v1"'
+    with pytest.raises(profile.ProfileError, match="https"):
+        profile.load(_profile(tmp_path, text))
+
+
+def test_a_damaged_consent_file_means_no_consent_not_a_crash(monkeypatch):
+    _use_openai(monkeypatch)
+    for text in ("[]", '{"https://api.example.com/v1": "yes"}', "{ truncated"):
+        providers._consent_file().write_text(text, encoding="utf-8")
+        assert not providers.has_consent("openai", URL)
+        with pytest.raises(vision.VisionUnavailable):
+            providers.default_provider()
+
+
+def test_stage_b_builds_the_provider_once_per_run(tmp_path, monkeypatch):
+    from photocatalog import db, scanner
+
+    conn = db.connect(tmp_path / "c.db")
+    for i in range(3):
+        photo = tmp_path / f"{i}.jpg"
+        Image.new("RGB", (8, 8)).save(photo, "JPEG")
+        db.insert_image(conn, {"path": str(photo), "file_hash": str(i), "file_size": 1, "mtime": 1.0,
+                               "added_at": "x", "updated_at": "x", "tags_status": "pending"})
+    built = []
+    monkeypatch.setattr(providers, "default_provider", lambda: built.append(1) or providers.OllamaProvider())
+    with patch("photocatalog.vision.generate_tags", return_value=(["t"], "{}")):
+        scanner.scan_stage_b(conn, scanner.ScanSummary())
+    assert len(built) == 1
+
+
+def test_forget_works_for_an_address_no_longer_in_the_profile(monkeypatch, capsys, _keyring):
+    providers.record_consent("openai", URL)
+    keystore.set_key(URL, "sk-secret")
+    assert config.PROVIDER_KIND == "ollama"  # the profile moved on
+    assert cli.main(["provider", "forget"]) == 1  # which address? it names them
+    assert URL in capsys.readouterr().err
+    assert cli.main(["provider", "forget", "--url", URL + "/"]) == 0
+    assert not providers.has_consent("openai", URL) and not _keyring.items
+
+
+def test_forget_reports_a_keyring_that_refuses_instead_of_claiming_success(monkeypatch, capsys, _keyring):
+    providers.record_consent("openai", URL)
+
+    def broken(service, username):
+        raise RuntimeError("keychain is locked")
+
+    monkeypatch.setattr(_keyring, "delete_password", broken)
+    assert cli.main(["provider", "forget", "--url", URL]) == 1
+    assert "keychain is locked" in capsys.readouterr().err
+    assert not providers.has_consent("openai", URL)

@@ -72,6 +72,11 @@ def _check_provider(table: dict) -> None:
         url = table.get("base_url", "")
         if not url.startswith(("http://", "https://")):
             raise ProfileError("provider.base_url is needed for kind = 'openai', e.g. https://api.openai.com/v1")
+        from .providers import is_cleartext_remote
+
+        if is_cleartext_remote(url):
+            raise ProfileError(f"provider.base_url {url!r} is plain http to a host outside your own network: "
+                               "the photos and the key would travel unencrypted; use https://")
         if table.get("structured_output", "json_schema") not in STRUCTURED_MODES:
             raise ProfileError(f"provider.structured_output must be one of {', '.join(STRUCTURED_MODES)}")
 

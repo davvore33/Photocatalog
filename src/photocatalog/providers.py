@@ -7,8 +7,13 @@ failure that every other image would hit too (server down, model missing); let t
 (``requests.RequestException``) and bad replies (``VisionError``, ``KeyError``, ``ValueError``)
 escape as they are, they are retried and then reported against the one image.
 """
+import ipaddress
 import json
+import os
+import re
+import time
 from datetime import datetime
+from urllib.parse import urlsplit
 from typing import Protocol
 
 import requests
@@ -56,6 +61,35 @@ class OllamaProvider:
 
 STRUCTURED_MODES = ("json_schema", "json_object", "none")
 
+_OUT_OF_CREDIT_RE = re.compile(r"insufficient[_ ]quota|billing|credit|exceeded your current quota", re.I)
+
+
+def _retry_after(resp) -> float:
+    """Seconds the server asked us to wait (at most a minute); a few seconds if it did not say."""
+    try:
+        return min(max(float(resp.headers.get("Retry-After", "")), 0.0), 60.0)
+    except (TypeError, ValueError, AttributeError):
+        return 5.0
+
+
+def is_private_host(host: str) -> bool:
+    """A host that is plausibly on your own machine or network, where plain http is acceptable."""
+    host = host.strip("[]").lower()
+    if host == "localhost" or "." not in host and ":" not in host:
+        return True
+    if host.endswith((".local", ".lan", ".home.arpa", ".internal")):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback or ip.is_link_local
+
+
+def is_cleartext_remote(base_url: str) -> bool:
+    parts = urlsplit(base_url)
+    return parts.scheme == "http" and not is_private_host(parts.hostname or "")
+
 
 class OpenAIProvider:
     """Any server speaking the OpenAI chat API: OpenAI itself, and many others (LM Studio, vLLM,
@@ -93,12 +127,27 @@ class OpenAIProvider:
         if response_format:
             payload["response_format"] = response_format
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
-        resp = requests.post(self.url, json=payload, headers=headers, timeout=config.VISION_TIMEOUT_SECONDS)
+        # never follow a redirect: consent covers this address, and the photo must not go to another one
+        resp = requests.post(self.url, json=payload, headers=headers, timeout=config.VISION_TIMEOUT_SECONDS,
+                             allow_redirects=False)
+        if 300 <= resp.status_code < 400:
+            raise vision.VisionUnavailable(
+                f"{self.url} redirected to another address (HTTP {resp.status_code}); the photo was not sent "
+                "there. Set base_url to the final address and run `photocatalog provider setup` again"
+            )
         if resp.status_code in (401, 403):
             raise vision.VisionUnavailable(
                 f"{self.base_url} refused the API key (HTTP {resp.status_code}); "
                 "check it with `photocatalog provider status`, then `photocatalog provider setup`"
             )
+        if resp.status_code == 402 or (resp.status_code == 429 and _OUT_OF_CREDIT_RE.search(resp.text or "")):
+            # the whole account is out of credit or quota: every remaining photo would fail (and be billed or refused)
+            raise vision.VisionUnavailable(
+                f"{self.base_url} says the account is out of credit or quota (HTTP {resp.status_code}); "
+                "remaining photos stay pending and resume on the next scan"
+            )
+        if resp.status_code == 429:  # a rate limit: wait as long as the server asks before the retry
+            time.sleep(_retry_after(resp))
         if resp.status_code == 404:
             raise vision.VisionUnavailable(
                 f"{self.url} answered 404: check the base_url and that the model {model!r} exists there"
@@ -128,7 +177,9 @@ def disclosure(base_url: str) -> str:
         "  Sent:      the photo shrunk to at most "
         f"{config.VISION_IMAGE_MAX_DIMENSION} px and re-encoded as a JPEG, plus the tagging instructions.\n"
         "  Not sent:  the file's name or folder, its EXIF data or GPS position, or anything else in the catalog.\n"
-        "  Note:      the service you choose sets its own rules for what it keeps and what it charges.\n"
+        + ("  WARNING:   this address is plain http, so the photo and the key travel unencrypted.\n"
+           if is_cleartext_remote(base_url) else "")
+        + "  Note:      the service you choose sets its own rules for what it keeps and what it charges.\n"
         "             Read them before you agree, and use a key made only for this program."
     )
 
@@ -139,9 +190,24 @@ def _consent_file():
 
 def _consents() -> dict:
     try:
-        return json.loads(_consent_file().read_text(encoding="utf-8"))
+        data = json.loads(_consent_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    if not isinstance(data, dict):
+        return {}
+    return {url: entry for url, entry in data.items() if isinstance(entry, dict)}
+
+
+def recorded_endpoints() -> list[str]:
+    return sorted(_consents())
+
+
+def _write_consents(data: dict) -> None:
+    path = _consent_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, path)  # a crash never leaves half a file
 
 
 def has_consent(kind: str, base_url: str) -> bool:
@@ -151,15 +217,13 @@ def has_consent(kind: str, base_url: str) -> bool:
 def record_consent(kind: str, base_url: str) -> None:
     data = _consents()
     data[base_url] = {"kind": kind, "at": datetime.now().isoformat(timespec="seconds")}
-    path = _consent_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    _write_consents(data)
 
 
 def forget_consent(base_url: str) -> None:
     data = _consents()
     if data.pop(base_url, None) is not None:
-        _consent_file().write_text(json.dumps(data, indent=2), encoding="utf-8")
+        _write_consents(data)
 
 
 def default_provider() -> Provider:
