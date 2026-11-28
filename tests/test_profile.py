@@ -65,6 +65,11 @@ filename_patterns = ['(\\d{4})(\\d{2})(\\d{2})_IMG']
         ('[dates]\nfilename_patterns = ["(a)(b)"]', "exactly three groups"),
         ('[dates]\nfilename_patterns = ["(a"]', "not a valid pattern"),
         ("language = ", "not valid TOML"),
+        ("page_size = 0", "'page_size' must be at least 1"),
+        ("[tagging]\ntimeout_seconds = 0", "must be at least 1"),
+        ('language = "fr"', "'language' is 'fr'"),
+        ("[dates]\nsources = []", "'dates.sources' is empty"),
+        ('[tags.aliases]\n"a,b" = "c"', "a tag name is"),
     ],
 )
 def test_a_bad_profile_is_refused_with_a_message_naming_the_problem(tmp_path, text, message):
@@ -226,3 +231,40 @@ def test_profile_cameras_and_sources_feed_dates_infer(tmp_path, monkeypatch):
     with patch("photocatalog.dates.plan_inference", side_effect=fake_plan), pytest.raises(SystemExit):
         cli.main(["dates", "infer", "--db", str(tmp_path / "c.db"), "--camera", "Sony A6400=ILCE-6400"])
     assert seen["cameras"] == {"Canon M50": "EOS M50", "Sony A6400": "ILCE-6400"}
+
+
+def test_a_filename_pattern_with_an_optional_group_skips_partial_matches(monkeypatch):
+    from photocatalog import dates
+
+    monkeypatch.setattr(config, "DATE_FILENAME_PATTERNS", [r"IMG_(\d{4})(\d\d)?(\d\d)?"])
+    assert dates.date_from_filename("IMG_2020.jpg") is None  # no month/day: no crash, no guess
+    assert dates.date_from_filename("IMG_20210315.jpg") == "2021:03:15"
+
+
+def test_profile_aliases_are_stored_the_way_tags_are(tmp_path):
+    path = _write(tmp_path, '[tags.aliases]\n"Street  Lamp" = "Lamp"')
+    profile.apply(profile.load(path))
+    assert config.TAG_ALIASES == {"street lamp": "lamp"}
+
+
+def test_an_empty_tag_language_counts_as_english_everywhere(monkeypatch):
+    from photocatalog import tags
+
+    monkeypatch.setattr(config, "TAG_LANGUAGE", "")
+    assert vision.build_prompt() == vision.PROMPT
+    assert tags._english_tags()
+
+
+def test_a_catalog_from_a_newer_version_is_a_clean_error_not_a_traceback(tmp_path, capsys):
+    import sqlite3
+
+    from photocatalog import db
+
+    path = tmp_path / "future.db"
+    db.connect(path).close()
+    raw = sqlite3.connect(path)
+    raw.execute(f"PRAGMA user_version = {db.SCHEMA_VERSION + 1}")
+    raw.commit()
+    raw.close()
+    assert cli.main(["stats", "--db", str(path)]) == 2
+    assert "Update Photocatalog" in capsys.readouterr().err

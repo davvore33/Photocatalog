@@ -85,7 +85,7 @@ class Plan:
 
 def _english_tags() -> bool:
     """Plural/singular rules are English ones: with tags in another language they would guess."""
-    return config.TAG_LANGUAGE.strip().lower() in ("english", "en")
+    return config.tag_language_is_english()
 
 
 def plan_consolidation(conn: sqlite3.Connection, curated: dict[str, str] | None = None) -> Plan:

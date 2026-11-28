@@ -87,10 +87,10 @@ def date_from_filename(name: str) -> str | None:
     this_year = date.today().year
     for pattern in _filename_patterns():
         for match in pattern.finditer(name):
-            year, month, day = (int(g) for g in match.groups())
-            try:
+            try:  # a group of the user's pattern may not have taken part (None)
+                year, month, day = (int(g) for g in match.groups())
                 date(year, month, day)
-            except ValueError:
+            except (TypeError, ValueError):
                 continue
             if 1990 <= year <= this_year:
                 return f"{year:04d}:{month:02d}:{day:02d}"

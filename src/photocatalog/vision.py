@@ -28,10 +28,9 @@ def build_prompt() -> str:
     configured language. English adds nothing, so the default prompt is exactly PROMPT."""
     if config.PROMPT_OVERRIDE:
         return config.PROMPT_OVERRIDE
-    language = config.TAG_LANGUAGE.strip()
-    if language.lower() in ("english", "en", ""):
+    if config.tag_language_is_english():
         return PROMPT
-    return f"{PROMPT} Write the tags in {language}."
+    return f"{PROMPT} Write the tags in {config.TAG_LANGUAGE.strip()}."
 
 
 _JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)

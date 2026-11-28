@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from . import config
+from .tags import MAX_TAG_LENGTH, normalize_name
 
 try:
     import tomllib
@@ -69,7 +70,21 @@ def load(path: Path | None = None) -> dict:
         raise ProfileError(f"{path}: not valid TOML ({exc})") from exc
     try:
         _check(data, _SCHEMA, "")
+        if data.get("page_size", 1) < 1:
+            raise ProfileError("'page_size' must be at least 1")
+        if data.get("tagging", {}).get("timeout_seconds", 1) < 1:
+            raise ProfileError("'tagging.timeout_seconds' must be at least 1")
+        if "language" in data:
+            from .viewer.i18n import TRANSLATIONS
+
+            if data["language"] not in TRANSLATIONS:
+                raise ProfileError(f"'language' is {data['language']!r}; the interface is available in {', '.join(TRANSLATIONS)}")
+        if "sources" in data.get("dates", {}) and not data["dates"]["sources"]:
+            raise ProfileError("'dates.sources' is empty; list at least one source, or leave the setting out")
         _check_strings(data.get("tags", {}).get("aliases", {}), "tags.aliases", pairs=True)
+        for alias, canonical in data.get("tags", {}).get("aliases", {}).items():
+            if not normalize_name(alias) or not normalize_name(canonical):
+                raise ProfileError(f"tags.aliases {alias!r} = {canonical!r}: a tag name is 2-{MAX_TAG_LENGTH} letters, without punctuation like , ; : /")
         _check_strings(data.get("dates", {}).get("cameras", {}), "dates.cameras", pairs=True)
         _check_strings(data.get("dates", {}).get("filename_patterns", []), "dates.filename_patterns", pairs=False)
         _check_strings(data.get("dates", {}).get("sources", []), "dates.sources", pairs=False)
@@ -109,7 +124,8 @@ def apply(profile: dict) -> None:
     if "prompt" in tagging:
         config.PROMPT_OVERRIDE = tagging["prompt"]
     if "aliases" in profile.get("tags", {}):
-        config.TAG_ALIASES = dict(profile["tags"]["aliases"])
+        # tags are stored normalized (lowercase, single spaces), so the synonym table must match them
+        config.TAG_ALIASES = {normalize_name(a): normalize_name(c) for a, c in profile["tags"]["aliases"].items()}
     dates = profile.get("dates", {})
     if "sources" in dates:
         config.DATE_SOURCES = tuple(dates["sources"])

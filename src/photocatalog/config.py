@@ -79,6 +79,11 @@ VISION_IMAGE_QUALITY = 85
 # Settings a profile (profile.py) can change; the defaults are neutral, nothing here is anyone's habit.
 UI_LANGUAGE = None  # None: follow the browser, falling back to Italian
 TAG_LANGUAGE = "English"  # the language the model writes tags in
+
+
+def tag_language_is_english() -> bool:
+    """One test for 'tags are English' (default prompt, plural/singular merging). Empty counts as English."""
+    return TAG_LANGUAGE.strip().lower() in ("english", "en", "")
 PROMPT_OVERRIDE = None  # a complete replacement for vision.PROMPT
 TAG_ALIASES: dict[str, str] = {}  # synonym -> canonical tag, merged by `tags consolidate`
 DATE_SOURCES = None  # None: every source (`dates infer` is only ever run on request)

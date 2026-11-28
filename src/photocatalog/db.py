@@ -159,7 +159,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
                 conn.execute(f"PRAGMA user_version = {number}")
             conn.execute("COMMIT")
         except BaseException:
-            conn.execute("ROLLBACK")
+            if conn.in_transaction:  # a failed COMMIT already closed it
+                conn.execute("ROLLBACK")
             raise
 
 
