@@ -1,8 +1,9 @@
 name: tests
 
 on:
-  push: # every branch, so a first run does not need a pull request
-  pull_request: # pull requests from forks
+  push:
+    branches: [main] # other branches run through their pull request, not twice
+  pull_request:
   workflow_dispatch:
 
 jobs:
