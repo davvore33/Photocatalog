@@ -6,10 +6,11 @@
   {% include "_filters.html" %}
 {% endwith %}
 
-<nav class="crumbs">
+<h1 class="sr-only">{{ t('nav.folders') }}</h1>
+<nav class="crumbs" aria-label="{{ t('a11y.breadcrumb') }}">
   {% for label, href in crumbs %}
-    {% if not loop.first %}<span class="sep">›</span>{% endif %}
-    {% if href %}<a href="{{ href }}">{{ label }}</a>{% else %}<span class="current">{{ label }}</span>{% endif %}
+    {% if not loop.first %}<span class="sep" aria-hidden="true">›</span>{% endif %}
+    {% if href %}<a href="{{ href }}">{{ label }}</a>{% else %}<span class="current" aria-current="page">{{ label }}</span>{% endif %}
   {% endfor %}
 </nav>
 
@@ -29,7 +30,7 @@
       </span>
     </a>
   {% else %}
-    <p>{{ t('folders.empty') }}</p>
+    <div class="empty-state"><p class="empty-title">{{ t('folders.empty') }}</p><p><a href="{{ url_for('folders') }}">{{ t('index.reset') }}</a></p></div>
   {% endfor %}
 </div>
 

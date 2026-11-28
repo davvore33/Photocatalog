@@ -11,19 +11,29 @@
   · <a class="folders-link" href="{{ url_for('folders', **dict(filters, nodate='')) }}">{{ t('index.browse_folders') }}</a>
 </p>
 
+<h1 class="sr-only">{{ t('index.heading') }}</h1>
 <div class="grid">
   {% for image in images %}
-    <a class="card" href="{{ url_for('image_detail', image_id=image.id, back=back_qs) }}">
+    <a class="card" href="{{ url_for('image_detail', image_id=image.id, back=back_qs) }}" aria-label="{{ image.path | basename }}">
       <img loading="lazy" src="{{ url_for('thumb', image_id=image.id) }}" alt="">
-      <span class="swatch" style="background-color: {{ image.dominant_color_hex or '#ccc' }};"></span>
+      <span class="swatch" aria-hidden="true" style="background-color: {{ image.dominant_color_hex or '#ccc' }};"></span>
     </a>
-  {% else %}
-    <p>{{ t('index.empty_catalog') | safe }}</p>
   {% endfor %}
 </div>
+{% if not images %}
+  <div class="empty-state">
+    {% if filtered %}
+      <p class="empty-title">{{ t('index.no_results') }}</p>
+      <p><a href="{{ url_for('index') }}">{{ t('index.reset') }}</a></p>
+    {% else %}
+      <p class="empty-title">{{ t('index.empty_title') }}</p>
+      <p>{{ t('index.empty_catalog') }} <a href="{{ url_for('scan_page') }}">{{ t('index.empty_action') }}</a></p>
+    {% endif %}
+  </div>
+{% endif %}
 
 {% if total_pages > 1 %}
-<nav class="pagination">
+<nav class="pagination" aria-label="{{ t('a11y.pages') }}">
   {% if page > 1 %}
     <a href="{{ url_for('index', page=page-1, **filters) }}">{{ t('index.prev') }}</a>
   {% endif %}

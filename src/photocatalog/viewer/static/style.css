@@ -1,8 +1,39 @@
+/* The visual system. Every color, space and size the pages use is named here; a new screen
+   uses these and adds none of its own. Light is the default, dark follows the system (the
+   block at the end overrides only colors). Muted text is checked against both backgrounds
+   it sits on (page and --bg-card): 4.5:1 or better, WCAG 2.2 AA (NFR-12). */
 :root {
   color-scheme: light dark;
-  --border: #d9d9d9;
-  --muted: #767676;
+
+  --bg: #ffffff;
+  --fg: #1a1a1a;
   --bg-card: #f4f4f4;
+  --border: #d0d0d0;
+  --muted: #5c5c5c;
+  --accent: #c2410c;     /* picked days, the busy dot: never the only carrier of meaning */
+  --danger: #b3261e;
+  --danger-bg: #fdecea;
+  --warn: #8a5300;
+  --warn-bg: #fff4e0;
+  --info-bg: #eef3fb;
+  --focus: #1a5fd0;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+
+  --radius: 6px;
+  --radius-lg: 10px;
+  --radius-pill: 999px;
+
+  --text-s: 0.85rem;
+  --text-m: 0.95rem;
+  --text-l: 1.2rem;
+
+  --target: 2rem;        /* smallest clickable height: WCAG 2.2 target size, with margin */
 }
 
 * { box-sizing: border-box; }
@@ -11,15 +42,53 @@
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   margin: 0;
-  padding: 0 1.5rem 3rem;
+  padding: 0 var(--space-5) 3rem;
+  background: var(--bg);
+  color: var(--fg);
+  line-height: 1.45;
+}
+main:focus { outline: none; }
+
+/* Keyboard focus: one ring everywhere, never removed. */
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
 }
 
-.site-header {
-  padding: 1rem 0;
-  display: flex;
-  align-items: center;
-  gap: 1rem;
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
+.skip-link {
+  position: absolute;
+  left: var(--space-2);
+  top: -4rem;
+  z-index: 100;
+  padding: var(--space-2) var(--space-4);
+  background: var(--bg);
+  color: var(--fg);
+  border: 2px solid var(--focus);
+  border-radius: var(--radius);
+}
+.skip-link:focus { top: var(--space-2); }
+
+a { color: inherit; }
+
+.site-header {
+  padding: var(--space-4) 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+.site-nav { display: flex; gap: var(--space-4); }
 .logo {
   font-weight: 600;
   font-size: 1.2rem;
@@ -29,8 +98,10 @@ body {
 .nav-link {
   color: var(--muted);
   text-decoration: none;
-  font-size: 0.9rem;
+  font-size: var(--text-m);
+  padding: var(--space-1) 0;
 }
+.nav-link:hover, .nav-link[aria-current="page"] { color: var(--fg); text-decoration: underline; }
 
 .header-right {
   margin-left: auto;
@@ -54,7 +125,7 @@ body {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #e08a2b;
+  background: var(--accent);
   animation: pulse 1.5s ease-in-out infinite;
 }
 @keyframes pulse {
@@ -70,8 +141,13 @@ body {
 .lang-toggle a {
   color: var(--muted);
   text-decoration: none;
-  padding: 0.2rem 0.4rem;
-  border-radius: 4px;
+  padding: var(--space-1) var(--space-2);
+  min-width: var(--target);
+  min-height: var(--target);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
 }
 .lang-toggle a.active {
   color: inherit;
@@ -79,9 +155,32 @@ body {
   font-weight: 600;
 }
 
-.error {
-  color: #c0392b;
+/* One pattern for anything that went wrong or needs saying (what happened, what to do,
+   details folded away). Built by templates/_notice.html and, for the scan page's live panel,
+   by the same classes in scan.html. */
+.notice {
+  margin: var(--space-3) 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  border-left: 4px solid var(--muted);
+  background: var(--info-bg);
 }
+.notice p { margin: 0; }
+.notice .notice-what { font-weight: 600; }
+.notice .notice-action { margin-top: var(--space-1); }
+.notice-error { border-left-color: var(--danger); background: var(--danger-bg); }
+.notice-warning { border-left-color: var(--warn); background: var(--warn-bg); }
+.notice-detail { margin-top: var(--space-2); font-size: var(--text-s); color: var(--muted); }
+.notice-detail summary { cursor: pointer; min-height: var(--target); display: flex; align-items: center; }
+.notice-detail code { display: block; white-space: pre-wrap; word-break: break-word; }
+
+/* Nothing here yet: say why, and what to do. */
+.empty-state {
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+  color: var(--muted);
+}
+.empty-state .empty-title { font-size: var(--text-l); color: var(--fg); margin: 0 0 var(--space-2); }
 
 .shortcuts {
   display: flex;
@@ -91,7 +190,10 @@ body {
 }
 .shortcuts a {
   background: var(--bg-card);
-  padding: 0.3rem 0.7rem;
+  padding: var(--space-1) var(--space-3);
+  min-height: var(--target);
+  display: inline-flex;
+  align-items: center;
   border-radius: 999px;
   text-decoration: none;
   color: inherit;
@@ -121,7 +223,7 @@ body {
 }
 .browser .dir {
   display: block;
-  padding: 0.5rem 0.8rem;
+  padding: 0.6rem 0.8rem;
   text-decoration: none;
   color: inherit;
   border-bottom: 1px solid var(--border);
@@ -167,9 +269,9 @@ body {
 .stop-form button.danger {
   padding: 0.4rem 0.9rem;
   border-radius: 6px;
-  border: 1px solid #c0392b;
+  border: 1px solid var(--danger);
   background: transparent;
-  color: #c0392b;
+  color: var(--danger);
   cursor: pointer;
 }
 
@@ -206,7 +308,14 @@ body {
   padding: 0.3rem 0.6rem;
   border-radius: 6px;
 }
-.active-tag a { text-decoration: none; color: var(--muted); margin-left: 0.3rem; }
+.active-tag a {
+  text-decoration: none;
+  color: var(--muted);
+  margin-left: var(--space-1);
+  display: inline-block;
+  min-width: 1.5rem;
+  text-align: center;
+}
 
 .active-tags {
   display: flex;
@@ -221,9 +330,10 @@ body {
   gap: 0.5rem;
 }
 .tag-filter-label {
-  font-size: 0.85rem;
+  font-size: var(--text-s);
   color: var(--muted);
 }
+.tag-hint { display: block; max-width: 11rem; font-size: 0.75rem; color: var(--muted); }
 .tag-filter select[multiple] {
   min-width: 160px;
 }
@@ -233,6 +343,9 @@ body {
   gap: 0.15rem;
   font-size: 0.8rem;
   color: var(--muted);
+  border: 0;
+  margin: 0;
+  padding: 0;
 }
 .tag-mode label {
   display: flex;
@@ -240,7 +353,13 @@ body {
   gap: 0.3rem;
   white-space: nowrap;
 }
-.reset { color: var(--muted); text-decoration: none; font-size: 0.9rem; }
+.reset {
+  color: var(--muted);
+  font-size: var(--text-m);
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+}
 .export-btn {
   color: inherit;
   text-decoration: none;
@@ -333,12 +452,12 @@ body {
   gap: 1.5rem;
   margin-top: 2rem;
 }
-.pagination a { text-decoration: none; }
+.pagination a { padding: var(--space-2) var(--space-3); min-height: var(--target); }
 
 .back {
   display: inline-block;
   margin: 1rem 0;
-  text-decoration: none;
+  padding: var(--space-1) 0;
   color: var(--muted);
 }
 
@@ -354,16 +473,21 @@ body {
 .open-actions button { padding: 0.4rem 0.9rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-card); color: inherit; cursor: pointer; }
 .detail-info { flex: 1 1 300px; }
 .detail-info .path { color: var(--muted); font-size: 0.85rem; word-break: break-all; }
+.detail-info { min-width: 0; }
 
 .tags { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .tag {
   background: var(--bg-card);
-  padding: 0.25rem 0.6rem;
-  border-radius: 999px;
+  padding: var(--space-1) var(--space-3);
+  min-height: 1.75rem;
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-pill);
   text-decoration: none;
   color: inherit;
   font-size: 0.85rem;
 }
+.tag:hover, .card:hover, .shortcuts a:hover { text-decoration: underline; }
 
 .palette { display: flex; gap: 0.4rem; margin: 0.5rem 0; }
 .swatch-large {
@@ -380,6 +504,7 @@ body {
   margin-bottom: 1rem;
 }
 .exif-table th, .exif-table td {
+  overflow-wrap: anywhere;
   text-align: left;
   padding: 0.25rem 0.5rem;
   border-bottom: 1px solid var(--border);
@@ -426,7 +551,7 @@ body {
   font: inherit;
   border-radius: 6px;
 }
-.cal-head button { padding: 0.1rem 0.6rem; font-size: 1.2rem; }
+.cal-head button { padding: 0.1rem 0.6rem; font-size: 1.2rem; min-width: var(--target); min-height: var(--target); }
 .cal-head button:hover, .cal-clear:hover, .cal-day:hover { background: var(--bg-card); }
 .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
 .cal-week { color: var(--muted); font-size: 0.75rem; margin-bottom: 2px; text-transform: capitalize; }
@@ -442,17 +567,30 @@ body {
 .cal-day:not(.has-photos) { color: var(--muted); }
 .cal-day.in-range { background: var(--bg-card); }
 .cal-day.today span { text-decoration: underline; }
-.cal-day.selected { outline: 2px solid #e8590c; outline-offset: -2px; font-weight: 600; }
-.cal-dot { display: inline-block; width: 0.55rem; height: 0.55rem; border-radius: 50%; background: #e8590c; }
+.cal-day.selected { outline: 2px solid var(--accent); outline-offset: -2px; font-weight: 600; }
+.cal-dot { display: inline-block; width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--accent); }
 .cal-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 0.5rem; font-size: 0.75rem; color: var(--muted); }
 .cal-legend { display: inline-flex; align-items: center; gap: 0.25rem; }
 .cal-clear { padding: 0.2rem 0.6rem; color: var(--muted); }
 
 @media (prefers-color-scheme: dark) {
   :root {
+    --bg: #121212;
+    --fg: #eaeaea;
     --border: #3a3a3a;
-    --muted: #9a9a9a;
+    --muted: #a8a8a8;
     --bg-card: #242424;
+    --accent: #fb923c;
+    --danger: #ff8a80;
+    --danger-bg: #3a1c1a;
+    --warn: #ffc266;
+    --warn-bg: #3a2c12;
+    --info-bg: #1b2433;
+    --focus: #8ab4ff;
   }
-  body { background: #121212; color: #eaeaea; }
+}
+
+/* Nothing moves for someone who asked the system for less motion. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }

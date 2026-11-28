@@ -110,6 +110,7 @@ Extension happens at **boundaries** (config, external programs, a documented dat
 | NFR-9 | Crash resilience: each photo is saved immediately; no scan restarts from zero. | M | ✅ |
 | NFR-10 | Bounded memory: exports and large lists stream. | M | ✅ |
 | NFR-11 | **Updates are manual.** No automatic network check (INV-1). | M | ✅ |
+| NFR-12 | **Accessible viewer: WCAG 2.2 level AA.** Every screen works with the keyboard alone, has a visible focus, a name on every control and image, text at 4.5:1 contrast in light and dark, targets of at least 24 px, no motion when the system asks for less. Checked by `tests/test_viewer_accessibility.py` (structure, contrast) and by a keyboard walkthrough per screen ([ux-review](ux-review.md)). | M | 🟡 (baseline in place and tested; the walkthrough with a screen reader and the people test are not done) |
 
 ## 6. Generalizations needed
 

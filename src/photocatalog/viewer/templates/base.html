@@ -7,17 +7,20 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
+  <a class="skip-link" href="#main">{{ t('a11y.skip_to_content') }}</a>
   <header class="site-header">
-    <a class="logo" href="{{ url_for('index') }}">📷 Photocatalog</a>
-    <a class="nav-link" href="{{ url_for('folders') }}">{{ t('nav.folders') }}</a>
-    <a class="nav-link" href="{{ url_for('scan_page') }}">{{ t('nav.scan') }}</a>
+    <a class="logo" href="{{ url_for('index') }}"><span aria-hidden="true">📷</span> Photocatalog</a>
+    <nav class="site-nav" aria-label="{{ t('a11y.main_nav') }}">
+      <a class="nav-link" href="{{ url_for('folders') }}" {% if request.endpoint == 'folders' %}aria-current="page"{% endif %}>{{ t('nav.folders') }}</a>
+      <a class="nav-link" href="{{ url_for('scan_page') }}" {% if request.endpoint == 'scan_page' %}aria-current="page"{% endif %}>{{ t('nav.scan') }}</a>
+    </nav>
     <div class="header-right">
       <a class="scan-status-badge" id="global-scan-badge" href="{{ url_for('scan_page') }}" hidden>
-        <span class="dot"></span><span id="global-scan-text"></span>
+        <span class="dot" aria-hidden="true"></span><span id="global-scan-text"></span>
       </a>
-      <div class="lang-toggle">
-        <a href="{{ url_for('set_lang', code='it', next=request.full_path) }}" class="{{ 'active' if current_lang == 'it' }}">IT</a>
-        <a href="{{ url_for('set_lang', code='en', next=request.full_path) }}" class="{{ 'active' if current_lang == 'en' }}">EN</a>
+      <div class="lang-toggle" role="group" aria-label="{{ t('a11y.language') }}">
+        <a href="{{ url_for('set_lang', code='it', next=request.full_path) }}" lang="it" hreflang="it" {% if current_lang == 'it' %}class="active" aria-current="true"{% endif %}>IT</a>
+        <a href="{{ url_for('set_lang', code='en', next=request.full_path) }}" lang="en" hreflang="en" {% if current_lang == 'en' %}class="active" aria-current="true"{% endif %}>EN</a>
       </div>
     </div>
   </header>
@@ -41,6 +44,9 @@
       count_tag_errors: {{ t('scan.counts_tag_errors') | tojson }},
       elapsed_label: {{ t('scan.elapsed_label') | tojson }},
       avg_speed_label: {{ t('scan.avg_speed_label') | tojson }},
+      scan_failed: {{ t('scan.failed') | tojson }},
+      scan_failed_action: {{ t('scan.failed_action') | tojson }},
+      details: {{ t('notice.details') | tojson }},
       confirm_risky: {{ t('scan.confirm_risky') | tojson }},
       catalog_url: {{ url_for('index') | tojson }},
       scan_status_url: {{ url_for('scan_status') | tojson }},
@@ -91,7 +97,7 @@
     setInterval(pollGlobalScanStatus, 3000);
   </script>
 
-  <main>
+  <main id="main" tabindex="-1">
     {% block content %}{% endblock %}
   </main>
 </body>

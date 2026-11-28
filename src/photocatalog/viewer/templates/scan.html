@@ -1,39 +1,40 @@
 {% extends "base.html" %}
 {% block title %}{{ t('scan.heading') }} - Photocatalog{% endblock %}
 {% block content %}
+{% from "_notice.html" import notice with context %}
 
 <h1>{{ t('scan.heading') }}</h1>
 
 {% if error == 'notfound' %}
-  <p class="error">{{ t('scan.error_notfound') }}</p>
+  {{ notice('error', t('scan.error_notfound'), action=t('scan.error_notfound_action')) }}
 {% elif error == 'remote' %}
-  <p class="error">{{ t('scan.error_remote') }}</p>
+  {{ notice('error', t('scan.error_remote'), action=t('scan.error_remote_action')) }}
 {% elif error == 'busy' %}
-  <p class="error">{{ t('scan.error_busy') }}</p>
+  {{ notice('error', t('scan.error_busy'), action=t('scan.error_busy_action')) }}
 {% endif %}
 
-<div class="shortcuts">
+<nav class="shortcuts" aria-label="{{ t('scan.shortcuts_label') }}">
   {% for key, path in shortcuts %}
     <a href="{{ url_for('scan_page', path=path) }}">{{ t('scan.shortcut_' + key) }}</a>
   {% endfor %}
-</div>
+</nav>
 
 <form class="browse-form" method="get" action="{{ url_for('scan_page') }}">
-  <input type="text" name="path" value="{{ browse_path }}" placeholder="/percorso/della/cartella">
+  <input type="text" name="path" value="{{ browse_path }}" aria-label="{{ t('scan.path_label') }}" placeholder="{{ t('scan.path_placeholder') }}">
   <button type="submit">{{ t('scan.go_button') }}</button>
 </form>
 
-<div class="browser">
+<div class="browser" role="region" aria-label="{{ t('scan.folders_list') }}" tabindex="0">
   {% if parent %}
     <a class="dir up" href="{{ url_for('scan_page', path=parent) }}">{{ t('scan.parent_dir') }}</a>
   {% endif %}
   {% if list_error == 'permission' %}
-    <p class="error">⚠️ {{ t('scan.error_permission') }}</p>
+    {{ notice('error', t('scan.error_permission'), action=t('scan.error_permission_action')) }}
   {% elif list_error %}
-    <p class="error">⚠️ {{ t('scan.error_other', msg=list_error) }}</p>
+    {{ notice('error', t('scan.error_other_title'), action=t('scan.error_other_action'), detail=list_error) }}
   {% elif entries %}
     {% for entry in entries %}
-      <a class="dir" href="{{ url_for('scan_page', path=entry) }}">📁 {{ entry.name }}</a>
+      <a class="dir" href="{{ url_for('scan_page', path=entry) }}"><span aria-hidden="true">📁</span> {{ entry.name }}</a>
     {% endfor %}
   {% else %}
     <p class="muted">{{ t('scan.empty_dir') }}</p>
@@ -56,16 +57,16 @@
   <button type="submit" id="scan-stop" class="danger" hidden>{{ t('scan.stop_button') }}</button>
 </form>
 
-<div id="progress-panel"></div>
+<div id="progress-panel" role="status" aria-live="polite"></div>
 
 {% if model_stats %}
 <h2>{{ t('scan.model_stats_heading') }}</h2>
 <table class="model-stats-table">
   <thead>
     <tr>
-      <th>{{ t('scan.model_stats_model') }}</th>
-      <th>{{ t('scan.model_stats_count') }}</th>
-      <th>{{ t('scan.model_stats_avg') }}</th>
+      <th scope="col">{{ t('scan.model_stats_model') }}</th>
+      <th scope="col">{{ t('scan.model_stats_count') }}</th>
+      <th scope="col">{{ t('scan.model_stats_avg') }}</th>
     </tr>
   </thead>
   <tbody>
@@ -118,7 +119,9 @@ function render(status) {
   html += '</ul>';
 
   if (status.status === 'error') {
-    html += '<p class="error">' + escapeHtml(status.error) + '</p>';
+    html += '<div class="notice notice-error" role="alert"><p class="notice-what">' + escapeHtml(T.scan_failed) + '</p>' +
+      '<p class="notice-action">' + escapeHtml(T.scan_failed_action) + '</p>' +
+      '<details class="notice-detail"><summary>' + escapeHtml(T.details) + '</summary><code>' + escapeHtml(status.error) + '</code></details></div>';
   }
   if (status.status === 'done' || status.status === 'cancelled') {
     html += '<p><a href="' + T.catalog_url + '">' + T.go_to_catalog + '</a></p>';

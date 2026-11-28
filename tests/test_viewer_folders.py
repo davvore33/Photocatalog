@@ -90,10 +90,10 @@ def test_month_lists_days_that_open_the_grid_for_that_day(client):
 
 def test_breadcrumb_links_back_up_the_tree(client):
     html = _html(client, "/folders?at=2024-03")
-    crumbs = html.split('<nav class="crumbs">')[1].split("</nav>")[0]
+    crumbs = html.split('<nav class="crumbs"')[1].split("</nav>")[0]
     assert ">Cartelle</a>" in crumbs
     assert ">2024</a>" in crumbs
-    assert '<span class="current">Marzo 2024</span>' in crumbs
+    assert '<span class="current" aria-current="page">Marzo 2024</span>' in crumbs
 
 
 def test_camera_filter_limits_folders_and_counts_and_is_carried_in_links(client):

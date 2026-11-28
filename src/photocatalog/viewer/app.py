@@ -274,6 +274,11 @@ def create_app(db_path: Path) -> Flask:
                 return lang
         return i18n.negotiate(request.headers.get("Accept-Language")) or i18n.DEFAULT_LANG
 
+    @app.template_filter("basename")
+    def basename(path: str) -> str:
+        """The file name of a stored path, whichever separator the catalog's OS used."""
+        return str(path).replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+
     @app.context_processor
     def inject_i18n():
         lang = current_lang()
@@ -308,7 +313,7 @@ def create_app(db_path: Path) -> Flask:
 
         offset = (page - 1) * page_size
         list_sql = (
-            f"SELECT id, dominant_color_hex FROM images WHERE {where} "
+            f"SELECT id, path, dominant_color_hex FROM images WHERE {where} "
             "ORDER BY exif_datetime_original DESC, added_at DESC "
             "LIMIT ? OFFSET ?"
         )
@@ -323,6 +328,7 @@ def create_app(db_path: Path) -> Flask:
             page=page,
             total_pages=total_pages,
             filters=filters,
+            filtered=any(v for k, v in filters.items() if k != "tag_mode"),
             back_qs=request.query_string.decode(),
             **_filter_options(conn),
         )

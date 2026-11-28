@@ -1,0 +1,19 @@
+{# The one pattern for anything that went wrong, or that the user should know about.
+   Usage:  {% from "_notice.html" import notice with context %}
+           {{ notice('error', t('scan.error_notfound'), action=t('scan.error_notfound_action')) }}
+   kind    - 'error' (role=alert), 'warning' or 'info' (role=status)
+   what    - what happened, in plain words (required)
+   action  - what the user can do about it (optional but wanted for every error: NFR-6)
+   detail  - technical text from the machine (a path, an exception); folded away #}
+{% macro notice(kind, what, action=None, detail=None) %}
+<div class="notice notice-{{ kind }}" role="{{ 'alert' if kind == 'error' else 'status' }}">
+  <p class="notice-what">{{ what }}</p>
+  {% if action %}<p class="notice-action">{{ action }}</p>{% endif %}
+  {% if detail %}
+    <details class="notice-detail">
+      <summary>{{ t('notice.details') }}</summary>
+      <code>{{ detail }}</code>
+    </details>
+  {% endif %}
+</div>
+{% endmacro %}
