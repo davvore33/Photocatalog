@@ -120,7 +120,7 @@ class CameraByFolder:
                 folder = parent
 
     def model_for(self, path: str) -> str | None:
-        here = os.path.dirname(path) + "/"
+        here = path.replace("\\", "/").rsplit("/", 1)[0] + "/"  # overrides use "/", Windows paths use "\\"
         for marker, model in self._overrides.items():
             if marker in here:
                 return model

@@ -253,13 +253,15 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--db", type=Path, help="time this existing catalog instead of generating one")
     parser.add_argument("--scan-files", type=int, default=0, metavar="N", help="also time a no-change rescan of N real (empty) files")
-    parser.add_argument("--workdir", type=Path, help="where to write (default: a temporary directory)")
+    parser.add_argument("--workdir", type=Path, help="parent of the temporary directory the script creates (default: the system one)")
     parser.add_argument("--keep", action="store_true", help="keep the generated files")
     parser.add_argument("--json", type=Path, help="also write the results here")
     args = parser.parse_args()
 
-    workdir = args.workdir or Path(tempfile.mkdtemp(prefix="photocatalog-bench-"))
-    workdir.mkdir(parents=True, exist_ok=True)
+    # always a fresh directory of our own, so the cleanup below can never delete anything of the user's
+    if args.workdir:
+        args.workdir.mkdir(parents=True, exist_ok=True)
+    workdir = Path(tempfile.mkdtemp(prefix="photocatalog-bench-", dir=args.workdir))
     config.LOG_DIR = workdir / "logs"  # create_app() sets up file logging: keep it out of ~/.photocatalog
     config.LOG_FILE = config.LOG_DIR / "photocatalog.log"
     config.THUMBNAILS_DIR = workdir / "thumbnails"

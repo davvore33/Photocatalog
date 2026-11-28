@@ -337,6 +337,12 @@ def test_a_camera_override_wins_over_the_folder_s_dated_photos():
     assert cams.model_for("/n/Cameras/Canon/x.jpg") == "M50"
 
 
+def test_a_camera_override_matches_a_windows_path():
+    cams = dates.CameraByFolder([], {"Canon M50": "EOS M50"})
+    assert cams.model_for("C:\\Photos\\Canon M50\\IMG_0001.jpg") == "EOS M50"
+    assert cams.model_for("C:\\Photos\\Other\\IMG_0001.jpg") is None
+
+
 def test_sequence_takes_the_day_of_the_same_numbered_shot_when_the_neighbours_agree(conn):
     conn.add(f"{ROOT}/A7/_DSC1001.ARW", "2021:03:10", "ILCE-7M2")
     conn.add(f"{ROOT}/A7/_DSC1005.ARW", "2021:03:10", "ILCE-7M2")  # the export's own RAW
