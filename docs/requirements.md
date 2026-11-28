@@ -50,7 +50,7 @@ Image editing · import/copy into a managed library · sync or cloud storage · 
 ### Inference providers
 | ID | Requirement | P | Today |
 |---|---|---|---|
-| FR-20 | **Interchangeable provider:** Ollama (same machine), Ollama on another computer, and remote vision APIs, behind one interface. Which APIs: see Q-4. | M | ❌ (`vision.py` is Ollama-specific) |
+| FR-20 | **Interchangeable provider:** Ollama (same machine), Ollama on another computer, and remote vision APIs, behind one interface. Which APIs: see Q-4. | M | 🟡 (the interface exists, `providers.py`, with Ollama behind it; no remote provider yet) |
 | FR-21 | **Consent when the provider is added:** the screen where the user enters an API endpoint/key states, in plain words, where the data goes and exactly what is sent (downscaled image + prompt; never path, EXIF or GPS). Adding the provider is the consent; there is no prompt on every run. | M | ❌ |
 | FR-22 | **Time and cost warning before every tagging run:** estimated seconds per photo **measured on this machine/provider** from a sample, number of photos, total time, and total cost for paid APIs, plus which provider and how many photos will be sent to it; the user confirms before it starts. The estimate is not guessed from a table: tagging time cannot be worked around, only announced. | M | 🟡 (per-model speed stats exist, no pre-run warning) |
 | FR-23 | **API keys stored in the OS keyring**, never in plain text in the profile or logs. | M | ❌ |
@@ -122,7 +122,7 @@ Extension happens at **boundaries** (config, external programs, a documented dat
 | `~/.photocatalog` | Standard directories (NFR-3) |
 | `dates.py` heuristics tuned on the author's cameras and counters | Optional, off by default, parameters in the profile (FR-16) |
 | `OLLAMA_URL`, model, timeouts in `config.py` | User configuration and provider interface (FR-18, FR-20) |
-| Ollama-only `vision.py` | Provider abstraction (FR-20) |
+| Ollama-only `vision.py` | Provider abstraction (FR-20): done, `providers.py` |
 
 ## 7. Constraints and decisions
 

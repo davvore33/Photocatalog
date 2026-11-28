@@ -61,6 +61,8 @@ Goal: change schema and settings safely, and stop the author's setup from living
 
 Goal: tagging works with local, remote-machine and remote-API models, with the user informed of time, cost and data.
 
+**Status:** in progress. Done: the provider interface with Ollama behind it (`providers.py`, no change in behavior).
+
 | Item | Reqs | Size | Notes |
 |---|---|---|---|
 | Provider interface; Ollama as first implementation, **behavior-preserving** | FR-20 | M | Same prompt, schema, `num_ctx`, error classes (`VisionUnavailable` / `VisionError`). |

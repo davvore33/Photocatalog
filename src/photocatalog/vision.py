@@ -50,7 +50,7 @@ class VisionError(Exception):
 
 
 class VisionUnavailable(VisionError):
-    """Ollama is unreachable or can't serve the model: every other image would fail the same way."""
+    """The provider is unreachable or can't serve the model: every other image would fail the same way."""
 
 
 def _load_source_image(path: Path) -> Image.Image:
@@ -102,40 +102,25 @@ def _parse_tags(content: str) -> list[str]:
 def generate_tags(
     path: Path,
     model: str | None = None,
-    ollama_url: str | None = None,
+    provider=None,
 ) -> tuple[list[str], str]:
-    """Call Ollama's vision model on the image. Returns (tags, raw_response_text). Model and URL
-    default to the profile's (read now, not at import, so a profile loaded later still applies)."""
+    """Ask the vision model about the image. Returns (tags, raw_response_text). The model and the
+    provider default to the profile's (read now, not at import, so a profile loaded later applies)."""
+    from . import providers
+
     model = model or config.DEFAULT_VISION_MODEL
-    ollama_url = ollama_url or config.OLLAMA_URL
+    provider = provider or providers.default_provider()
     try:
         image_b64 = _prepare_image_b64(path)
     except OSError as exc:
         raise VisionError(str(exc)) from exc
-
-    payload = {
-        "model": model,
-        "messages": [{"role": "user", "content": build_prompt(), "images": [image_b64]}],
-        "format": TAGS_SCHEMA,
-        "options": {"num_ctx": config.VISION_NUM_CTX},
-        "stream": False,
-    }
+    prompt = build_prompt()
 
     last_error = None
     for attempt in range(config.VISION_MAX_RETRIES + 1):
         try:
-            resp = requests.post(
-                ollama_url, json=payload, timeout=config.VISION_TIMEOUT_SECONDS
-            )
-            if resp.status_code == 404:
-                raise VisionUnavailable(
-                    f"Ollama answered 404: is the model {model!r} pulled? "
-                    f"(try: ollama pull {model})"
-                )
-            resp.raise_for_status()
-            content = resp.json()["message"]["content"]
-            tags = _parse_tags(content)
-            return tags, content
+            content = provider.chat(image_b64, prompt, model)
+            return _parse_tags(content), content
         except VisionUnavailable:
             raise
         except (requests.RequestException, VisionError, KeyError, ValueError) as exc:
@@ -144,7 +129,5 @@ def generate_tags(
                 time.sleep(2**attempt)
 
     if isinstance(last_error, requests.ConnectionError):
-        raise VisionUnavailable(
-            f"cannot reach Ollama at {ollama_url} (is it running?): {last_error}"
-        ) from last_error
+        raise VisionUnavailable(provider.unreachable(last_error)) from last_error
     raise VisionError(str(last_error)) from last_error
