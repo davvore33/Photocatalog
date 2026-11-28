@@ -336,7 +336,7 @@ def scan_stage_a(
 def scan_stage_b(
     conn: sqlite3.Connection,
     summary: ScanSummary,
-    model: str = config.DEFAULT_VISION_MODEL,
+    model: str | None = None,
     retry_errors: bool = False,
     cancel_event: threading.Event | None = None,
     folder: Path | None = None,
@@ -364,6 +364,7 @@ def scan_stage_b(
             before,
         )
 
+    model = model or config.DEFAULT_VISION_MODEL
     logger.info("scan stage B starting: model=%s images_to_tag=%d", model, len(rows))
     t0 = time.monotonic()
 

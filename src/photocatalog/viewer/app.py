@@ -268,8 +268,11 @@ def create_app(db_path: Path) -> Flask:
             conn.close()
 
     def current_lang() -> str:
-        lang = request.cookies.get("lang", i18n.DEFAULT_LANG)
-        return lang if lang in i18n.TRANSLATIONS else i18n.DEFAULT_LANG
+        """The user's choice (cookie), else the profile's, else what the browser asks for."""
+        for lang in (request.cookies.get("lang"), config.UI_LANGUAGE):
+            if lang in i18n.TRANSLATIONS:
+                return lang
+        return i18n.negotiate(request.headers.get("Accept-Language")) or i18n.DEFAULT_LANG
 
     @app.context_processor
     def inject_i18n():

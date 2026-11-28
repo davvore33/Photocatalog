@@ -1,0 +1,147 @@
+"""The user's profile: a TOML file that overrides the defaults in config.py.
+
+Everything has a default, so the file is optional. A typo in it is an error with a message, never
+silently ignored: a misspelled key that did nothing would look like a bug in the program.
+"""
+import re
+from pathlib import Path
+
+from . import config
+from .tags import MAX_TAG_LENGTH, normalize_name
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10
+    import tomli as tomllib
+
+
+class ProfileError(ValueError):
+    pass
+
+
+# key -> accepted types. A table maps to a nested dict of the same shape.
+_SCHEMA = {
+    "data_dir": str,
+    "language": str,
+    "page_size": int,
+    "tagging": {
+        "model": str,
+        "ollama_url": str,
+        "timeout_seconds": int,
+        "language": str,
+        "prompt": str,
+    },
+    "tags": {"aliases": dict},
+    "dates": {"sources": list, "filename_patterns": list, "cameras": dict},
+}
+
+
+def _check(table: dict, schema: dict, where: str) -> None:
+    for key, value in table.items():
+        label = f"{where}{key}"
+        if key not in schema:
+            known = ", ".join(sorted(schema))
+            raise ProfileError(f"unknown setting {label!r} (known here: {known})")
+        expected = schema[key]
+        if isinstance(expected, dict):
+            if not isinstance(value, dict):
+                raise ProfileError(f"{label!r} must be a table ([{label}]), not a single value")
+            _check(value, expected, label + ".")
+        elif isinstance(value, bool) or not isinstance(value, expected):
+            raise ProfileError(f"{label!r} must be a {expected.__name__}, got {type(value).__name__}")
+
+
+def _check_strings(values: dict | list, label: str, *, pairs: bool) -> None:
+    items = values.items() if pairs else enumerate(values)
+    for key, value in items:
+        if not isinstance(value, str) or (pairs and not isinstance(key, str)):
+            raise ProfileError(f"{label!r} must contain only text")
+
+
+def load(path: Path | None = None) -> dict:
+    """Parse and validate the profile. A missing file is an empty profile."""
+    path = Path(path) if path else config.profile_path()
+    if not path.is_file():
+        return {}
+    try:
+        with open(path, "rb") as fh:
+            data = tomllib.load(fh)
+    except tomllib.TOMLDecodeError as exc:
+        raise ProfileError(f"{path}: not valid TOML ({exc})") from exc
+    try:
+        _check(data, _SCHEMA, "")
+        if data.get("page_size", 1) < 1:
+            raise ProfileError("'page_size' must be at least 1")
+        if data.get("tagging", {}).get("timeout_seconds", 1) < 1:
+            raise ProfileError("'tagging.timeout_seconds' must be at least 1")
+        if "language" in data:
+            from .viewer.i18n import TRANSLATIONS
+
+            if data["language"] not in TRANSLATIONS:
+                raise ProfileError(f"'language' is {data['language']!r}; the interface is available in {', '.join(TRANSLATIONS)}")
+        if "sources" in data.get("dates", {}) and not data["dates"]["sources"]:
+            raise ProfileError("'dates.sources' is empty; list at least one source, or leave the setting out")
+        _check_strings(data.get("tags", {}).get("aliases", {}), "tags.aliases", pairs=True)
+        for alias, canonical in data.get("tags", {}).get("aliases", {}).items():
+            if not normalize_name(alias) or not normalize_name(canonical):
+                raise ProfileError(f"tags.aliases {alias!r} = {canonical!r}: a tag name is 2-{MAX_TAG_LENGTH} letters, without punctuation like , ; : /")
+        _check_strings(data.get("dates", {}).get("cameras", {}), "dates.cameras", pairs=True)
+        _check_strings(data.get("dates", {}).get("filename_patterns", []), "dates.filename_patterns", pairs=False)
+        _check_strings(data.get("dates", {}).get("sources", []), "dates.sources", pairs=False)
+        from .dates import ALL_SOURCES
+
+        for source in data.get("dates", {}).get("sources", []):
+            if source not in ALL_SOURCES:
+                raise ProfileError(f"dates.sources has {source!r}; the sources are {', '.join(ALL_SOURCES)}")
+        for pattern in data.get("dates", {}).get("filename_patterns", []):
+            try:
+                if re.compile(pattern).groups != 3:
+                    raise ProfileError(f"dates.filename_patterns {pattern!r} needs exactly three groups: year, month, day")
+            except re.error as exc:
+                raise ProfileError(f"dates.filename_patterns {pattern!r} is not a valid pattern ({exc})") from exc
+    except ProfileError as exc:
+        raise ProfileError(f"{path}: {exc}") from exc
+    return data
+
+
+def apply(profile: dict) -> None:
+    """Copy what the profile sets into config; what it leaves out keeps its default."""
+    if "data_dir" in profile and not _env_data_dir():
+        config.set_data_dir(Path(profile["data_dir"]).expanduser())
+    if "language" in profile:
+        config.UI_LANGUAGE = profile["language"]
+    if "page_size" in profile:
+        config.DEFAULT_PAGE_SIZE = profile["page_size"]
+    tagging = profile.get("tagging", {})
+    if "model" in tagging:
+        config.DEFAULT_VISION_MODEL = tagging["model"]
+    if "ollama_url" in tagging:
+        config.OLLAMA_URL = tagging["ollama_url"]
+    if "timeout_seconds" in tagging:
+        config.VISION_TIMEOUT_SECONDS = tagging["timeout_seconds"]
+    if "language" in tagging:
+        config.TAG_LANGUAGE = tagging["language"]
+    if "prompt" in tagging:
+        config.PROMPT_OVERRIDE = tagging["prompt"]
+    if "aliases" in profile.get("tags", {}):
+        # tags are stored normalized (lowercase, single spaces), so the synonym table must match them
+        config.TAG_ALIASES = {normalize_name(a): normalize_name(c) for a, c in profile["tags"]["aliases"].items()}
+    dates = profile.get("dates", {})
+    if "sources" in dates:
+        config.DATE_SOURCES = tuple(dates["sources"])
+    if "filename_patterns" in dates:
+        config.DATE_FILENAME_PATTERNS = list(dates["filename_patterns"])
+    if "cameras" in dates:
+        config.DATE_CAMERAS = dict(dates["cameras"])
+
+
+def _env_data_dir() -> bool:
+    import os
+
+    return bool(os.environ.get(config.DATA_DIR_ENV))
+
+
+def load_and_apply(path: Path | None = None) -> dict:
+    profile = load(path)
+    apply(profile)
+    return profile

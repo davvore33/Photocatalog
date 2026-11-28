@@ -43,8 +43,8 @@ Image editing · import/copy into a managed library · sync or cloud storage · 
 |---|---|---|---|
 | FR-6 | Tagging is **optional**: catalog, EXIF, filters and viewer work fully without tags. | M | ✅ (`--no-tag`) |
 | FR-7 | Tagging runs in the background and is resumable. | M | ✅ |
-| FR-8 | Model, endpoint and **tag language** are configurable; the prompt is not fixed in the code. | M | 🟡 |
-| FR-9 | Tag vocabulary is kept small automatically (plurals, synonyms, formatting), with **neutral** default aliases and user overrides. | S | 🟡 (curated aliases hardcoded, author-specific) |
+| FR-8 | Model, endpoint and **tag language** are configurable; the prompt is not fixed in the code. | M | ✅ (`[tagging]` model, endpoint, timeout, language, prompt in the profile) |
+| FR-9 | Tag vocabulary is kept small automatically (plurals, synonyms, formatting), with **neutral** default aliases and user overrides. | S | ✅ (`[tags.aliases]`; none by default; English plural rules skipped for other tag languages) |
 | FR-10 | **Guided setup:** the first run offers the choices (local Ollama, Ollama on another computer, remote API, no tagging), detects Ollama and suggests/downloads a model suited to the machine. Ollama is **optional but recommended**. | M | ❌ |
 
 ### Inference providers
@@ -65,12 +65,12 @@ Image editing · import/copy into a managed library · sync or cloud storage · 
 | FR-12 | Time-based browsing (year → month → day) and a "no date" bucket. | M | ✅ |
 | FR-13 | Detail view with EXIF and tags; open file and reveal in file manager on all three OSes. | M | 🟡 (code for 3 OSes, tested only on macOS) |
 | FR-14 | CSV export of the filtered results. | S | ✅ |
-| FR-15 | Multilingual UI (it, en for now), initial language from system/browser, new languages addable without touching code. | S | 🟡 (fixed `it` default, strings in code) |
+| FR-15 | Multilingual UI (it, en for now), initial language from system/browser, new languages addable without touching code. | S | 🟡 (language from profile, then browser, then English; strings still live in `i18n.py`, so a new language means editing code) |
 
 ### Guessed dates
 | ID | Requirement | P | Today |
 |---|---|---|---|
-| FR-16 | Estimation of missing dates is **optional, on request only**, with a dry run before applying, sources individually switchable, and always labeled (INV-4). Sources that depend on the user's habits (filename patterns, camera per folder) are configurable. It stays open to improvement. | C | 🟡 (tuned on the author's catalog) |
+| FR-16 | Estimation of missing dates is **optional, on request only**, with a dry run before applying, sources individually switchable, and always labeled (INV-4). Sources that depend on the user's habits (filename patterns, camera per folder) are configurable. It stays open to improvement. | C | ✅ (on request, dry run, sources switchable, filename patterns and camera rules in the profile) |
 
 ### Maintenance
 | ID | Requirement | P | Today |
@@ -91,8 +91,8 @@ Extension happens at **boundaries** (config, external programs, a documented dat
 ### Configuration
 | ID | Requirement | P | Today |
 |---|---|---|---|
-| FR-18 | **User configuration file** (profile): UI language, tag language, provider/model/endpoint, tag aliases, filename patterns, camera rules, data directory. | M | ❌ (constants in `config.py`) |
-| FR-19 | The author's setup becomes **an example profile**, not code. | M | ❌ |
+| FR-18 | **User configuration file** (profile): UI language, tag language, provider/model/endpoint, tag aliases, filename patterns, camera rules, data directory. | M | ✅ (TOML profile, validated; the provider settings grow with phase 2) |
+| FR-19 | The author's setup becomes **an example profile**, not code. | M | ✅ (`examples/profile-author.toml`; not installed automatically on the author's machine) |
 
 ## 5. Non-functional requirements
 
@@ -100,12 +100,12 @@ Extension happens at **boundaries** (config, external programs, a documented dat
 |---|---|---|---|
 | NFR-1 | **Scale: 100,000 photos.** Grid, filters, `/folders`, `/api/day-counts` stay responsive. Thresholds to be fixed (proposal: < 1 s p95) and verified on a synthetic catalog. | M | 🟡 (warm cache: every page ≤ 150 ms at 100k synthetic and 48.7k real; cold cache and NAS not measured, see [benchmarks](benchmarks.md)) |
 | NFR-2 | **Cross-platform:** macOS, Windows, Linux with the same features; test suite in CI on all three. | M | ✅ (suite green on macOS, Windows, Linux × Python 3.10 and 3.14; the first run found two Windows path bugs in the viewer, now fixed) |
-| NFR-3 | **Data in the OS-standard directories** (Application Support / AppData / XDG), not `~/.photocatalog`. | S | ❌ |
+| NFR-3 | **Data in the OS-standard directories** (Application Support / AppData / XDG), not `~/.photocatalog`. | S | 🟡 (new installs use the OS folders; an existing `~/.photocatalog` is kept and never moved; no migrate command) |
 | NFR-4a | **No terminal after installation.** One command (or shortcut) starts the app and opens the browser; scanning, setup, provider choice and maintenance all happen in the viewer. | M | 🟡 |
 | NFR-4b | **Installer per OS** (no Python, no pip) for non-technical users. Not delivered by setuptools; deferred past v1 (D-12). | S | ❌ (macOS launcher only) |
 | NFR-5 | Hardware needs are stated and degrade gracefully: smaller local model, remote provider, or catalog without tags. | M | ❌ |
 | NFR-6 | **Understandable errors in the UI** (provider unreachable, drive not mounted, model missing, invalid API key), with a suggested action; technical detail stays in the log. | M | 🟡 |
-| NFR-7 | **Versioned schema migrations:** a catalog from an earlier version upgrades with no loss and no manual step. | M | 🟡 (`_migrate` is ad hoc, no version number) |
+| NFR-7 | **Versioned schema migrations:** a catalog from an earlier version upgrades with no loss and no manual step. | M | ✅ (`PRAGMA user_version`, ordered migrations, backup first, newer catalogs refused; verified on a copy of the 48,708-photo catalog) |
 | NFR-8 | **Robust paths:** drive letters and UNC on Windows, case sensitivity, Unicode normalization (macOS NFD vs NFC) without identical files appearing moved or duplicated. | M | 🟡 (case and accent respelling fixed and tested on macOS; the suite passes on Windows CI, but drive letters and UNC are only covered where tests exercise them: no real-Windows or UNC scan has been run) |
 | NFR-9 | Crash resilience: each photo is saved immediately; no scan restarts from zero. | M | ✅ |
 | NFR-10 | Bounded memory: exports and large lists stream. | M | ✅ |

@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import config, dates, db, exif_extract, logging_setup, scanner, tags, vision
+from . import config, dates, db, exif_extract, logging_setup, profile, scanner, tags, vision
 
 logger = logging.getLogger(__name__)
 
@@ -226,16 +226,7 @@ _REASON_LABELS = {
 
 
 def _backup_catalog(conn, db_path: Path) -> Path:
-    import sqlite3
-    from datetime import datetime
-
-    dest = db_path.with_name(f"{db_path.name}.bak-{datetime.now():%Y%m%d-%H%M%S}")
-    target = sqlite3.connect(dest)
-    try:
-        conn.backup(target)
-    finally:
-        target.close()
-    return dest
+    return db.backup_catalog(conn, db_path)
 
 
 def cmd_tags(args: argparse.Namespace) -> int:
@@ -300,7 +291,7 @@ def cmd_dates(args: argparse.Namespace) -> int:
         if "original" in sources and not originals:
             sources = tuple(s for s in sources if s != "original")
 
-        cameras = {}
+        cameras = dict(config.DATE_CAMERAS)  # the profile's; --camera on the command line wins
         for spec in args.camera:
             folder, sep, model = spec.partition("=")
             if not sep or not folder.strip("/ ") or not model.strip():
@@ -449,7 +440,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="sequence source: accept a photo whose neighbouring dated shots are up to DAYS apart and use the nearer "
         "one's day (default 0: both must share the day, which is exact)",
     )
-    infer_p.add_argument("--sources", nargs="+", choices=list(dates.ALL_SOURCES), default=list(dates.ALL_SOURCES))
+    infer_p.add_argument("--sources", nargs="+", choices=list(dates.ALL_SOURCES), default=list(config.DATE_SOURCES or dates.ALL_SOURCES))
     infer_p.add_argument(
         "--include-unchecked",
         action="store_true",
@@ -462,14 +453,39 @@ def build_parser() -> argparse.ArgumentParser:
     clear_p.add_argument("--db", default=str(config.DEFAULT_DB_PATH))
     dates_p.set_defaults(func=cmd_dates)
 
+    paths_p = subparsers.add_parser("paths", help="Show where the settings file, catalog, thumbnails and logs are")
+    paths_p.set_defaults(func=cmd_paths)
+
     return parser
 
 
+def cmd_paths(args: argparse.Namespace) -> int:
+    print(f"settings file: {config.profile_path()}  ({'found' if config.profile_path().is_file() else 'not created'})")
+    print(f"data folder:   {config.DATA_DIR}")
+    print(f"catalog:       {config.DEFAULT_DB_PATH}")
+    print(f"thumbnails:    {config.THUMBNAILS_DIR}")
+    print(f"logs:          {config.LOG_DIR}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    logging_setup.setup_logging()
+    try:
+        profile.load_and_apply()  # before the parser: its --db and --model defaults come from it
+    except profile.ProfileError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    try:
+        logging_setup.setup_logging()
+    except OSError as exc:
+        print(f"error: cannot write to the data folder {config.DATA_DIR}: {exc}", file=sys.stderr)
+        return 2
     parser = build_parser()
     args = parser.parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except db.CatalogTooNew as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

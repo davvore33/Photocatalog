@@ -42,7 +42,7 @@ photocatalog tags merge a b --into c       # fold specific tags into one
 
 `serve` logs each step (opening the catalog, starting, then `READY … open http://127.0.0.1:8765/`) and refuses to start, with an explanation, if its port is already taken. The default port is 8765, not 5000: on macOS the AirPlay Receiver owns 5000 and answers `403 Forbidden` on IPv6, so `http://localhost:5000` fails even while this server runs on `127.0.0.1`. The viewer has no login and exposes your photo paths, so it only listens on this computer: `--host` accepts `127.0.0.1`, `::1` or `localhost` and refuses anything else.
 
-The catalog (`~/.photocatalog/catalog.db`) and thumbnails (`~/.photocatalog/thumbnails/`) live outside the repository. Scanning is incremental and resumable: re-running `scan` on the same folder skips unchanged files and resumes tagging where it left off. Moved or renamed files keep their tags (a disk remounted under another name, e.g. `Untitled 1`, is recognized by name/size/date without re-reading every file), identical copies of a file are cataloged separately (reusing the original's tags instead of re-tagging), and a corrupt image is skipped with a warning instead of aborting the scan. If Ollama is unreachable or the model isn't pulled, tagging stops right away and the remaining images stay pending (they are *not* marked as errors). `scan --prune` only removes entries under the scanned folder; use `photocatalog prune` to check the whole catalog.
+The catalog, thumbnails and logs live outside the repository, in your data folder (see [Settings](#settings)). Scanning is incremental and resumable: re-running `scan` on the same folder skips unchanged files and resumes tagging where it left off. Moved or renamed files keep their tags (a disk remounted under another name, e.g. `Untitled 1`, is recognized by name/size/date without re-reading every file), identical copies of a file are cataloged separately (reusing the original's tags instead of re-tagging), and a corrupt image is skipped with a warning instead of aborting the scan. If Ollama is unreachable or the model isn't pulled, tagging stops right away and the remaining images stay pending (they are *not* marked as errors). `scan --prune` only removes entries under the scanned folder; use `photocatalog prune` to check the whole catalog.
 
 ### Scanning from the browser
 
@@ -69,11 +69,41 @@ The detail page has **Open** (the file's default app, e.g. Preview or Lightroom 
 
 ### Keeping the tag vocabulary small
 
-The vision model words things differently from photo to photo, so one concept ends up under many tags (`banner` / `banners`, `street_lamp` / `street lamp`, `raised arm` / `arm raised`). `photocatalog tags consolidate` shows what it would merge and `--apply` does it (after backing up the catalog next to it as `catalog.db.bak-<timestamp>`): spelling/underscore variants, plurals whose singular already exists (`glasses` is deliberately not merged into `glass`), the same words in a different order, a short list of obvious synonyms (`CURATED_ALIASES` in `src/photocatalog/tags.py`, e.g. `demonstration` → `protest`), and junk such as leaked JSON or bare numbers. Every merge is remembered in `tag_aliases`, so later scans use the same names. On a real 14k-photo catalog this took 4073 tags down to 3555.
+The vision model words things differently from photo to photo, so one concept ends up under many tags (`banner` / `banners`, `street_lamp` / `street lamp`, `raised arm` / `arm raised`). `photocatalog tags consolidate` shows what it would merge and `--apply` does it (after backing up the catalog next to it as `catalog.db.bak-<timestamp>`): spelling/underscore variants, plurals whose singular already exists (`glasses` is deliberately not merged into `glass`; English only, so it is skipped when your tag language is not English), the same words in a different order, the synonyms you listed under `[tags.aliases]` in your settings file (none by default; [`examples/profile-author.toml`](examples/profile-author.toml) has one photographer's list, e.g. `demonstration` → `protest`), and junk such as leaked JSON or bare numbers. Every merge is remembered in `tag_aliases`, so later scans use the same names. On a real 14k-photo catalog this took 4073 tags down to 3555.
 
 ### Language
 
-The header has an **IT / EN** switch — it sets a cookie and immediately re-renders the whole interface (nav, filters, labels, error messages, scan progress) in the chosen language. Translations live in `src/photocatalog/viewer/i18n.py`.
+The header has an **IT / EN** switch — it sets a cookie and immediately re-renders the whole interface (nav, filters, labels, error messages, scan progress) in the chosen language. Without a choice the interface follows the `language` in your settings file, then your browser's language, then English. Translations live in `src/photocatalog/viewer/i18n.py`.
+
+### Settings
+
+Everything works with no settings file. To change something, create `config.toml` in the settings folder (`photocatalog paths` prints where it is and which data folder is in use):
+
+```toml
+language = "en"            # interface: "it" or "en"
+page_size = 60
+# data_dir = "/Volumes/Fast/photocatalog"
+
+[tagging]
+model = "qwen3-vl:8b"
+ollama_url = "http://localhost:11434/api/chat"   # or another computer's Ollama
+timeout_seconds = 600
+language = "English"       # the language of the tags
+# prompt = "..."           # replaces the built-in prompt entirely
+
+[tags.aliases]             # synonyms for `tags consolidate`
+"street lamp" = "lamp"
+
+[dates]                    # used by `dates infer`
+# sources = ["filename", "twin", "original", "sequence"]
+# filename_patterns = ['IMG_(\d{4})(\d\d)(\d\d)']   # groups: year, month, day
+# [dates.cameras]
+# "Canon M50" = "Canon EOS M50"
+```
+
+A misspelled or mistyped setting is an error that names it; it is never ignored. Where things live: the data folder is `$PHOTOCATALOG_DATA_DIR` if set, else `data_dir` from the file, else your existing `~/.photocatalog` (an existing catalog is never moved), else the system's own folder (`~/Library/Application Support/Photocatalog` on macOS, `%LOCALAPPDATA%\Photocatalog` on Windows, `~/.local/share/photocatalog` on Linux). `PHOTOCATALOG_CONFIG` points at a settings file elsewhere. [`examples/profile-author.toml`](examples/profile-author.toml) is the setup this project was built around.
+
+The catalog carries a schema version. Opening one made by an older version upgrades it automatically, after saving a copy next to it (`catalog.db.bak-<timestamp>-pre-schema-N`); one made by a *newer* version is refused untouched.
 
 ### Multi-tag filtering and CSV export
 
@@ -98,6 +128,9 @@ Some files carry no date at all: an export or a messenger stripped the EXIF (on 
 - **filename**: the name holds a calendar-valid date (`2020-06-18_20-05-09.jpg`, `IMG_20201105_205700.jpg`). `DDMMYYYY` is not read, since it can't be told from `MMDDYYYY`.
 - **twin**: another catalogued photo has the same name and the same shape (rotation-insensitive), taken with the same camera. "Same camera" is the model that most dated photos under the nearest folder agree on, because camera counters wrap (`_DSC0560` exists once per 10000 shots) and two bodies can share a prefix. The command prints how often this rule is right when tried on photos whose date is known.
 - **original**: with `--originals FOLDER...`, originals with that name in folders that are *not* in the catalog (e.g. the RAWs a stripped export was made from). Only files whose name matches an undated photo are read, and only for the date and camera model; nothing is added to the catalog.
+- **sequence**: no same-named photo is needed, only the shot number: it sits between two dated shots of the same camera taken on the same day, and a counter only grows, so it was shot that day. This dates exports whose RAW is gone. `--max-gap DAYS` also accepts neighbours up to DAYS apart and takes the nearer one's day (it can be off by that much).
+
+For a folder with no dated photo to learn the camera from (an export folder), tell it: `--camera "Canon M50=Canon EOS M50"` (repeatable; or `[dates.cameras]` in your settings). Filenames in your own style: `filename_patterns` in your settings.
 
 A guess never replaces EXIF: it is stored in `date_inferred` with `date_source` saying how it was found, and the more trusted source wins when two disagree. The viewer files such photos under the guessed date (folders, from/to filters, calendar), the photo page says the date is a guess and where from, a **guessed date** filter (`?inferred=1`, offered from the Folders page with its count) lists just them, and the CSV export has both columns. Photos with neither a date nor a guess stay in the **No date** folder. `photocatalog dates clear [--source S]` forgets the guesses; real dates are never touched, and re-reading a changed file drops the guess made for the old one.
 
@@ -105,7 +138,7 @@ A guess never replaces EXIF: it is stored in `date_inferred` with `date_source` 
 
 While `photocatalog scan` runs, progress is printed to the terminal: a count of files found, then an update every 5 seconds during the folder walk (`1200/9000 files (…)`), and one line per tagged image with its position and a time estimate (`[12/340] tagged IMG_0012.jpg in 16.2s (ETA 1h25m, …)`).
 
-Every run (CLI or browser-triggered) logs to **both the terminal and a rotating log file** at `~/.photocatalog/logs/photocatalog.log` (5MB × 3 backups) — scan start/end, per-image tagging results, skipped files, and errors, all timestamped. The CLI's own progress summary (`Scanning ...`, `X tagged, Y errors`) stays as plain output; the log file has the fuller per-file trail, including for scans started from the browser, which previously had no visible output anywhere.
+Every run (CLI or browser-triggered) logs to **both the terminal and a rotating log file** in the `logs` folder of your data folder (`photocatalog.log`) (5MB × 3 backups) — scan start/end, per-image tagging results, skipped files, and errors, all timestamped. The CLI's own progress summary (`Scanning ...`, `X tagged, Y errors`) stays as plain output; the log file has the fuller per-file trail, including for scans started from the browser, which previously had no visible output anywhere.
 
 Every tagging attempt's duration is recorded per model in the catalog DB. This powers:
 - **Live status**: the top-right badge and the `/scan` progress panel show elapsed time and this scan's running average (s/image) while a scan is in progress.

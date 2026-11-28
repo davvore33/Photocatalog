@@ -21,6 +21,18 @@ PROMPT = (
     "Use singular nouns. Answer immediately with the JSON only; do not reason step by step."
 )
 
+
+
+def build_prompt() -> str:
+    """The profile's own prompt if it has one; else PROMPT, told to write the tags in the
+    configured language. English adds nothing, so the default prompt is exactly PROMPT."""
+    if config.PROMPT_OVERRIDE:
+        return config.PROMPT_OVERRIDE
+    if config.tag_language_is_english():
+        return PROMPT
+    return f"{PROMPT} Write the tags in {config.TAG_LANGUAGE.strip()}."
+
+
 _JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
 
 # Passed as Ollama's `format` so the reply is constrained to {"tags": [...]}. Plain `"json"` only
@@ -89,10 +101,13 @@ def _parse_tags(content: str) -> list[str]:
 
 def generate_tags(
     path: Path,
-    model: str = config.DEFAULT_VISION_MODEL,
-    ollama_url: str = config.OLLAMA_URL,
+    model: str | None = None,
+    ollama_url: str | None = None,
 ) -> tuple[list[str], str]:
-    """Call Ollama's vision model on the image. Returns (tags, raw_response_text)."""
+    """Call Ollama's vision model on the image. Returns (tags, raw_response_text). Model and URL
+    default to the profile's (read now, not at import, so a profile loaded later still applies)."""
+    model = model or config.DEFAULT_VISION_MODEL
+    ollama_url = ollama_url or config.OLLAMA_URL
     try:
         image_b64 = _prepare_image_b64(path)
     except OSError as exc:
@@ -100,7 +115,7 @@ def generate_tags(
 
     payload = {
         "model": model,
-        "messages": [{"role": "user", "content": PROMPT, "images": [image_b64]}],
+        "messages": [{"role": "user", "content": build_prompt(), "images": [image_b64]}],
         "format": TAGS_SCHEMA,
         "options": {"num_ctx": config.VISION_NUM_CTX},
         "stream": False,

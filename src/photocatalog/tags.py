@@ -11,6 +11,8 @@ import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from . import config
+
 MAX_TAG_LENGTH = 40
 
 # Characters that never belong in a tag: they mean the model's JSON leaked into the value.
@@ -22,26 +24,6 @@ NOT_PLURALS = {
     "glasses", "jeans", "pants", "shorts", "clothes", "scissors", "goggles", "stairs",
     "news", "arms", "gas", "lens", "series", "species",
 }
-
-# Synonyms that mean the same thing in a photo library (alias -> canonical). Judgment calls,
-# so they are listed here rather than inferred; edit freely, or add more with `tags merge`.
-CURATED_ALIASES = {
-    "demonstration": "protest",
-    "public demonstration": "protest",
-    "street protest": "protest",
-    "demonstrators": "protesters",
-    "public gathering": "gathering",
-    "people gathering": "gathering",
-    "city street": "street",
-    "urban street": "street",
-    "public square": "square",
-    "city square": "square",
-    "plaza": "square",
-    "marching": "march",
-    "historical building": "historic building",
-    "historical buildings": "historic building",
-}
-
 
 def normalize_name(name: str) -> str:
     """Lowercase, 'a_b' -> 'a b', collapse spaces, trim edge punctuation. '' means junk."""
@@ -85,7 +67,7 @@ def canonical_name(conn: sqlite3.Connection, raw: str) -> str:
         return row["canonical"]
     if conn.execute("SELECT 1 FROM tags WHERE name = ?", (name,)).fetchone() is not None:
         return name
-    for form in singular_candidates(name):
+    for form in singular_candidates(name) if _english_tags() else ():
         if conn.execute("SELECT 1 FROM tags WHERE name = ?", (form,)).fetchone() is not None:
             return form
     return name
@@ -101,7 +83,15 @@ class Plan:
     distinct_after: int = 0
 
 
-def plan_consolidation(conn: sqlite3.Connection) -> Plan:
+def _english_tags() -> bool:
+    """Plural/singular rules are English ones: with tags in another language they would guess."""
+    return config.tag_language_is_english()
+
+
+def plan_consolidation(conn: sqlite3.Connection, curated: dict[str, str] | None = None) -> Plan:
+    """What `tags consolidate` would do. ``curated`` is the user's synonym table (alias -> canonical);
+    by default the profile's ``[tags.aliases]``, which is empty unless the user wrote one."""
+    curated = config.TAG_ALIASES if curated is None else curated
     usage = {
         row["name"]: row["n"]
         for row in conn.execute(
@@ -138,12 +128,12 @@ def plan_consolidation(conn: sqlite3.Connection) -> Plan:
             step[tag] = (normalized, "formatting")
     plan.delete = sorted(junk)
 
-    for alias, canonical in CURATED_ALIASES.items():
+    for alias, canonical in curated.items():
         if alias in usage and canonical != alias:
             step[resolve(alias)] = (canonical, "synonym")
 
     vocab = vocabulary()
-    for tag in sorted(vocab):
+    for tag in sorted(vocab if _english_tags() else ()):
         for form in singular_candidates(tag):
             # the singular may itself have been merged away (demonstration -> protest)
             if form in vocab or (form in usage and form not in junk):

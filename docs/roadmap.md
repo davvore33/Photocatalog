@@ -43,6 +43,8 @@ Goal: know what is true today on all three OSes and at 100k photos, so later pha
 
 ## Phase 1 — Foundations
 
+**Status (2026-11-28): implemented on branch `phase-1-foundations`.** Schema versioning, TOML profile, OS data folders (an existing `~/.photocatalog` is kept, never moved), tag synonyms and the author's model moved to `examples/profile-author.toml`, tag language and prompt, date settings, interface language from the browser. Left: a `migrate` command to move a legacy folder to the standard one (deliberately not done automatically), making the UI strings addable without editing code, and installing the author's profile on the author's machine.
+
 Goal: change schema and settings safely, and stop the author's setup from living in code.
 
 | Item | Reqs | Size | Notes |

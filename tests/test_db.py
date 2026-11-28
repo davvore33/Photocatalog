@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from photocatalog import db
 
 
@@ -184,3 +186,119 @@ def test_connect_adds_the_inferred_date_columns_to_an_old_catalog(tmp_path):
     assert (row["date_inferred"], row["date_source"]) == (None, None)  # present, empty: nothing guessed yet
     conn.close()
     db.connect(path).close()  # a second open must not try to add them again
+
+
+# --- schema versioning (NFR-7) ----------------------------------------------
+
+
+def _old_catalog(path, *, without=("orientation", "date_inferred", "date_source"), rows=2):
+    """A catalog as written before the version stamp existed: no user_version, some columns missing."""
+    import sqlite3
+
+    old_schema = db.SCHEMA
+    for column in without:
+        old_schema = "\n".join(line for line in old_schema.splitlines() if not line.strip().startswith(column + " "))
+    old = sqlite3.connect(path)
+    old.executescript(old_schema)
+    for i in range(rows):
+        old.execute(
+            "INSERT INTO images (path, file_hash, file_size, mtime, width, height, added_at, updated_at) "
+            "VALUES (?, ?, 1, 1.0, 300, 200, 'x', 'x')", (f"/p{i}.jpg", str(i)),
+        )
+    old.commit()
+    assert old.execute("PRAGMA user_version").fetchone()[0] == 0
+    old.close()
+
+
+def test_a_new_catalog_is_stamped_with_the_current_version(tmp_path):
+    conn = db.connect(tmp_path / "new.db")
+    assert db.schema_version(conn) == db.SCHEMA_VERSION == len(db.MIGRATIONS)
+    assert not list(tmp_path.glob("*.bak-*"))  # nothing to protect yet
+
+
+def test_an_unstamped_catalog_is_migrated_stamped_and_backed_up_first(tmp_path):
+    path = tmp_path / "old.db"
+    _old_catalog(path)
+
+    conn = db.connect(path)
+
+    assert db.schema_version(conn) == db.SCHEMA_VERSION
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(images)")}
+    assert {"orientation", "date_inferred", "date_source"} <= columns
+    assert conn.execute("SELECT COUNT(*) FROM images").fetchone()[0] == 2
+    (backup,) = tmp_path.glob("old.db.bak-*-pre-schema-*")  # taken before anything changed
+    import sqlite3
+
+    saved = sqlite3.connect(backup)
+    assert "orientation" not in {r[1] for r in saved.execute("PRAGMA table_info(images)")}
+    assert saved.execute("SELECT COUNT(*) FROM images").fetchone()[0] == 2
+
+
+def test_an_unstamped_catalog_that_already_has_every_column_is_just_stamped(tmp_path):
+    path = tmp_path / "current.db"
+    _old_catalog(path, without=())  # the real catalogs of this author: full shape, no stamp
+
+    conn = db.connect(path)
+
+    assert db.schema_version(conn) == db.SCHEMA_VERSION
+    assert conn.execute("SELECT COUNT(*) FROM images").fetchone()[0] == 2
+
+
+def test_a_migrated_catalog_is_not_backed_up_or_migrated_again(tmp_path):
+    path = tmp_path / "old.db"
+    _old_catalog(path)
+    db.connect(path).close()
+    db.connect(path).close()
+    assert len(list(tmp_path.glob("*.bak-*"))) == 1
+
+
+def test_an_empty_old_catalog_is_migrated_without_a_backup(tmp_path):
+    path = tmp_path / "old.db"
+    _old_catalog(path, rows=0)
+    conn = db.connect(path)
+    assert db.schema_version(conn) == db.SCHEMA_VERSION
+    assert not list(tmp_path.glob("*.bak-*"))
+
+
+def test_a_catalog_from_a_newer_version_is_refused_and_left_alone(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "future.db"
+    db.connect(path).close()
+    raw = sqlite3.connect(path)
+    raw.execute(f"PRAGMA user_version = {db.SCHEMA_VERSION + 1}")
+    raw.commit()
+    raw.close()
+    before = path.read_bytes()
+
+    with pytest.raises(db.CatalogTooNew, match="Update Photocatalog"):
+        db.connect(path)
+
+    assert path.read_bytes() == before
+
+
+def test_a_failing_step_rolls_back_and_keeps_the_old_version(tmp_path, monkeypatch):
+    path = tmp_path / "old.db"
+    _old_catalog(path, without=("date_inferred", "date_source"))
+
+    def broken(conn):
+        conn.execute("ALTER TABLE images ADD COLUMN half_done TEXT")
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(db, "MIGRATIONS", [broken])
+    monkeypatch.setattr(db, "SCHEMA_VERSION", 1)
+    with pytest.raises(RuntimeError, match="boom"):
+        db.connect(path)
+
+    import sqlite3
+
+    check = sqlite3.connect(path)
+    assert check.execute("PRAGMA user_version").fetchone()[0] == 0
+    assert "half_done" not in {r[1] for r in check.execute("PRAGMA table_info(images)")}
+
+
+def test_backups_made_in_the_same_second_do_not_overwrite_each_other(tmp_path):
+    conn = db.connect(tmp_path / "c.db")
+    first = db.backup_catalog(conn, tmp_path / "c.db")
+    second = db.backup_catalog(conn, tmp_path / "c.db")
+    assert first != second and first.exists() and second.exists()

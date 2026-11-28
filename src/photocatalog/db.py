@@ -1,6 +1,7 @@
 import json
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
 from . import tags
@@ -79,36 +80,110 @@ CREATE INDEX IF NOT EXISTS idx_tagging_events_model ON tagging_events(model);
 """
 
 
+class CatalogTooNew(RuntimeError):
+    """The catalog was written by a newer Photocatalog than this one: opening it could corrupt it."""
+
+
+def _add_column(conn: sqlite3.Connection, table: str, name: str, decl: str) -> bool:
+    """ALTER TABLE ... ADD COLUMN unless it is already there (a catalog older than the version
+    stamp may or may not have it). Returns True when the column was added."""
+    if name in {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}:
+        return False
+    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+    return True
+
+
+def _m1_date_guess_columns(conn: sqlite3.Connection) -> None:
+    _add_column(conn, "images", "date_inferred", "TEXT")
+    _add_column(conn, "images", "date_source", "TEXT")
+
+
+def _m2_orientation(conn: sqlite3.Connection) -> None:
+    if _add_column(conn, "images", "orientation", "TEXT"):
+        _backfill_orientation(conn)
+
+
+# Ordered, append-only: entry N takes a catalog from version N-1 to N (PRAGMA user_version). Never
+# edit or reorder a shipped step; add a new one, and keep SCHEMA describing the newest shape.
+# Each step must be safe on a catalog that already has its change (older versions did not stamp).
+MIGRATIONS = [
+    _m1_date_guess_columns,
+    _m2_orientation,
+]
+SCHEMA_VERSION = len(MIGRATIONS)
+
+
+def schema_version(conn: sqlite3.Connection) -> int:
+    return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
 def connect(db_path: Path) -> sqlite3.Connection:
+    """Open the catalog, creating it or bringing it up to SCHEMA_VERSION. A catalog that has
+    something to migrate is copied aside first (INV-3); one from a newer version is refused."""
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.executescript(SCHEMA)
-    _migrate(conn)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        existed = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'images'").fetchone() is not None
+        version = schema_version(conn)
+        if version > SCHEMA_VERSION:
+            raise CatalogTooNew(
+                f"{db_path} has schema version {version}, but this Photocatalog only understands up to "
+                f"{SCHEMA_VERSION}. Update Photocatalog; the catalog was left untouched."
+            )
+        if existed and version < SCHEMA_VERSION and conn.execute("SELECT 1 FROM images LIMIT 1").fetchone():
+            backup_catalog(conn, db_path, f"pre-schema-{SCHEMA_VERSION}")
+        conn.executescript(SCHEMA)
+        if not existed:
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # created in the newest shape
+        else:
+            _migrate(conn)
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
-    """Bring catalogs created by older versions up to date (CREATE TABLE IF NOT EXISTS won't)."""
-    columns = {row["name"] for row in conn.execute("PRAGMA table_info(images)")}
-    for name in ("date_inferred", "date_source"):
-        if name not in columns:
-            try:
-                conn.execute(f"ALTER TABLE images ADD COLUMN {name} TEXT")
-            except sqlite3.OperationalError:
-                pass  # another connection added it a moment ago
-    if "orientation" not in columns:
+    """Apply the pending steps, each in its own transaction that re-checks the version under the
+    write lock, so two processes opening the same old catalog do not both run it."""
+    for number, step in enumerate(MIGRATIONS, start=1):
+        if schema_version(conn) >= number:
+            continue
+        conn.execute("BEGIN IMMEDIATE")
         try:
-            conn.execute("ALTER TABLE images ADD COLUMN orientation TEXT")
-        except sqlite3.OperationalError:
-            return  # another connection added it a moment ago, and will backfill it
-        _backfill_orientation(conn)
+            if schema_version(conn) < number:
+                step(conn)
+                conn.execute(f"PRAGMA user_version = {number}")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:  # a failed COMMIT already closed it
+                conn.execute("ROLLBACK")
+            raise
+
+
+def backup_catalog(conn: sqlite3.Connection, db_path: Path, label: str = "") -> Path:
+    """Copy the catalog next to itself as ``<name>.bak-<timestamp>[-label]`` and return the copy.
+    Never overwrites an earlier backup, even one made in the same second."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S") + (f"-{label}" if label else "")
+    dest = db_path.with_name(f"{db_path.name}.bak-{stamp}")
+    n = 1
+    while dest.exists():
+        n += 1
+        dest = db_path.with_name(f"{db_path.name}.bak-{stamp}-{n}")
+    target = sqlite3.connect(dest)
+    try:
+        conn.backup(target)
+    finally:
+        target.close()
+    return dest
 
 
 def _backfill_orientation(conn: sqlite3.Connection) -> None:
-    """Derive it from data already stored (no file access: the photos may be on an unmounted disk)."""
+    """Derive it from data already stored (no file access: the photos may be on an unmounted disk).
+    Runs inside the caller's transaction."""
     from .exif_extract import display_orientation
 
     updates = []
@@ -117,8 +192,7 @@ def _backfill_orientation(conn: sqlite3.Connection) -> None:
         value = display_orientation(row["width"], row["height"], exif)
         if value is not None:
             updates.append((value, row["id"]))
-    with conn:
-        conn.executemany("UPDATE images SET orientation = ? WHERE id = ?", updates)
+    conn.executemany("UPDATE images SET orientation = ? WHERE id = ?", updates)
 
 
 @contextmanager
