@@ -27,9 +27,18 @@
   let timer = null;
   let ticket = 0;
 
+  const form = document.getElementById('filters');
+
+  // The link carries what the form holds now (including edits not yet applied), plus the new tag.
   function hrefFor(name) {
-    const params = new URLSearchParams(location.search);
-    params.delete('page');
+    const params = new URLSearchParams();
+    if (form) {
+      for (const [key, value] of new FormData(form)) {
+        if (value !== '' && key !== 'page') params.append(key, value);
+      }
+    } else {
+      new URLSearchParams(location.search).forEach((value, key) => { if (key !== 'page') params.append(key, value); });
+    }
     params.append('tags', name);
     return location.pathname + '?' + params.toString();
   }

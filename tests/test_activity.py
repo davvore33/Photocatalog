@@ -92,6 +92,14 @@ def test_the_answer_is_kept_for_a_while():
     assert len(calls) == 2
 
 
+def test_a_failure_is_not_kept_so_starting_ollama_shows_at_once():
+    with patch("requests.get", side_effect=requests.ConnectionError):
+        assert real_ollama_models("http://x/api/chat") is None
+    with patch("requests.get", lambda url, timeout: Reply({"models": [{"name": "m"}]})), \
+            patch("requests.post", side_effect=requests.Timeout):
+        assert real_ollama_models("http://x/api/chat") == [{"name": "m", "vision": None}]
+
+
 # ---- the pages ----
 
 @pytest.fixture

@@ -66,6 +66,9 @@
       input.addEventListener('keydown', (e) => {
         if (e.key === 'ArrowDown' && !this.pop) { e.preventDefault(); this.open(); }
       });
+      // Shift+Tab (or any move to another control) closes it too; a click on the popup's own
+      // padding has no target and is left to the outside-click handler.
+      input.addEventListener('focusout', (e) => { if (e.relatedTarget) this.leave(e.relatedTarget); });
     }
 
     open() {

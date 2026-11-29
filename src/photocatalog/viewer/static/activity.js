@@ -147,6 +147,8 @@
       // the viewer was stopped, or a hiccup: keep what we had, try again later
     }
     paint();
+    // Another refresh may have started while this one waited for the server: keep one chain only.
+    clearTimeout(timer);
     timer = setTimeout(refresh, running() || !panel.hidden ? 1500 : 5000);
   }
 

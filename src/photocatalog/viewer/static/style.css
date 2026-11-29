@@ -27,6 +27,7 @@
   --r-ctl: 10px;
   --shadow: 0 1px 2px rgba(20, 20, 30, 0.06), 0 4px 14px rgba(20, 20, 30, 0.06);
   --shadow-hover: 0 2px 4px rgba(20, 20, 30, 0.08), 0 10px 28px rgba(20, 20, 30, 0.14);
+  --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.25);   /* panels and popups over the page */
 
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -156,7 +157,7 @@ a { color: inherit; }
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--r-card, 12px);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+  box-shadow: var(--shadow-pop);
 }
 .activity-title { margin: 0 0 var(--space-2); font-size: 1.05rem; }
 .activity-meta { margin: 0 0 var(--space-1); }
@@ -174,7 +175,7 @@ a { color: inherit; }
   color: var(--fg);
   cursor: pointer;
 }
-.activity-actions button.primary { background: var(--accent); color: var(--on-accent, #fff); border-color: transparent; font-weight: 600; }
+.activity-actions button.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
 .activity-actions button.danger { border-color: var(--danger); color: var(--danger); }
 .activity-actions button:disabled { opacity: 0.6; cursor: default; }
 .activity-link { display: inline-flex; align-items: center; min-height: var(--target); }
@@ -583,7 +584,7 @@ a { color: inherit; }
   color: CanvasText;
   border: 1px solid var(--border);
   border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-pop);
 }
 .cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.4rem; }
 .cal-title { font-weight: 600; }
