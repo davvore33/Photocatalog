@@ -24,6 +24,8 @@ Method: every page (grid, filtered grid, no results, folders, detail, detail wit
 | 14 | The multi-select tag list needs ⌘/Ctrl-click: slow with hundreds of tags and unclear on touch. | Medium | **Open**: needs a design (type-ahead chips), a feature-sized change, so proposed for after the people test shows whether it matters. |
 | 15 | `/folders` and the grid show the same filter bar with an Export button that exports the photos, not the folders. | Low | Open. |
 | 16 | Tagging errors and "retry" can only be done from the terminal; the detail page says so. | Medium | Open: Phase 3 (browser setup and maintenance). |
+| 17 | The scan model had to be typed by hand, with no list and no hint that the default was not pulled. | High | Fixed: a list of what Ollama has pulled, text-only models apart, and a message with the `ollama pull` command when the default is missing or Ollama does not answer. Found by the author using the scan page. |
+| 18 | After stopping a scan there was no way back to the page it was started from, and no view of the work in progress from the catalog. | High | Fixed: an Activity panel on every page (status, Stop, Resume / Scan again, link to the scan page on that folder and model); `/scan` opens on the last folder and model. Found by the author. |
 
 ## 2. What the automated checks cover (and do not)
 

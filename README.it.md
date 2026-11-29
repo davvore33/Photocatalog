@@ -49,7 +49,7 @@ Il catalogo, le thumbnail e i log vivono fuori dal repository, nella tua cartell
 
 ### Scansionare dal browser
 
-Il viewer ha una pagina **"+ Scansiona"** (`/scan`) con un browser di cartelle (scorciatoie per Home/Scrivania/Immagini/Documenti/`/Volumes`, più un campo per il percorso) per scegliere una cartella e avviare uno scan senza toccare il terminale. Lo scan gira in un thread in background sul server e la pagina mostra il progresso live (file visti, taggati, errori) via polling finché non finisce — non serve tenere la scheda aperta, `photocatalog stats` o un refresh di `/scan` mostrano lo stesso stato. Solo uno scan alla volta, e mentre è in corso compare un pulsante **"Ferma lo scan in corso"** per interromperlo (si ferma al prossimo file, quindi può richiedere un po' se sta taggando — fino al timeout della richiesta al modello). Avviare uno scan su un percorso molto superficiale (come `/` o `/Users`) chiede prima conferma, perché potrebbe significare scansionare l'intero disco.
+Il viewer ha una pagina **"+ Scansiona"** (`/scan`) con un browser di cartelle (scorciatoie per Home/Scrivania/Immagini/Documenti/`/Volumes`, più un campo per il percorso) per scegliere una cartella e avviare uno scan senza toccare il terminale. Il modello si sceglie da un elenco di quelli che Ollama ha scaricato (quelli che non leggono immagini sono separati); se il predefinito non è scaricato, o Ollama non risponde, la pagina lo dice e spiega come rimediare, e il nome del modello si può ancora scrivere. La pagina si apre sulla cartella e sul modello dell'ultimo scan. Lo scan gira in un thread in background sul server e la pagina mostra il progresso live (file visti, taggati, errori) via polling finché non finisce — non serve tenere la scheda aperta, `photocatalog stats` o un refresh di `/scan` mostrano lo stesso stato. Solo uno scan alla volta, e mentre è in corso compare un pulsante **"Ferma lo scan in corso"** per interromperlo (si ferma al prossimo file, quindi può richiedere un po' se sta taggando — fino al timeout della richiesta al modello). Avviare uno scan su un percorso molto superficiale (come `/` o `/Users`) chiede prima conferma, perché potrebbe significare scansionare l'intero disco.
 
 ### App di avvio per macOS
 
@@ -62,9 +62,9 @@ scripts/build_macos_app.sh "$HOME/Applications"   # oppure qualsiasi destinazion
 
 L'app avvia `photocatalog serve` sul catalogo di default se non è già in esecuzione, poi apre `http://127.0.0.1:8765` nel browser predefinito. Non ha una finestra propria (`LSUIElement`), quindi si avvia e si toglie di mezzo.
 
-### Stato dello scan sempre visibile
+### Attività: lo scan in corso, da qualsiasi pagina
 
-Quando uno scan è in corso (avviato dal browser), in alto a destra su **ogni** pagina — non solo su `/scan` — compare un piccolo badge con la fase corrente (scansione/tagging/fermando) e la cartella. Cliccandolo si va direttamente a `/scan`, dove ci sono il pannello di progresso e il pulsante per fermarlo. Uno scan avviato da CLI non è tracciato da questo badge (è un processo separato dal server web), solo gli scan avviati dal browser lo sono.
+Il pulsante **Attività** in alto a destra su ogni pagina apre un pannello sopra quello che stai guardando (il catalogo, una foto, le cartelle): cartella, modello, fase e conteggi dello scan in corso, o dell'ultimo di questa sessione, con **Ferma** finché gira. Dopo uno stop, un errore o la fine, il pannello offre **Riprendi** / **Scansiona di nuovo** (stessa cartella, stesso modello, un clic) e un link che apre la pagina di scansione su quella cartella e quel modello. Mentre uno scan gira il pulsante stesso mostra fase e tempo. Uno scan avviato da CLI è un processo separato e qui non compare; solo quelli avviati dal browser. L'ultimo scan resta ricordato finché il viewer non viene fermato.
 
 ### Aprire l'originale
 

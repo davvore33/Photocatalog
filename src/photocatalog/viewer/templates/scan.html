@@ -41,11 +41,38 @@
   {% endif %}
 </div>
 
+{% set pulled = (models | map(attribute='name') | list) if models else [] %}
+{% if provider_is_ollama and models is none %}
+  {{ notice('warning', t('scan.ollama_down', url=ollama_url), action=t('scan.ollama_down_action')) }}
+{% elif provider_is_ollama and not models %}
+  {{ notice('warning', t('scan.no_models'), action=t('scan.model_missing_action', model=default_model)) }}
+{% elif provider_is_ollama and default_model not in pulled %}
+  {{ notice('warning', t('scan.model_missing', model=default_model), action=t('scan.model_missing_action', model=default_model)) }}
+{% endif %}
+
 <form class="scan-form" method="post" action="{{ url_for('scan_start') }}">
   <input type="hidden" name="folder" value="{{ browse_path }}">
   <label>
     {{ t('scan.model_label') }}
-    <input type="text" name="model" value="{{ default_model }}">
+    {% if provider_is_ollama and models %}
+      <select name="model">
+        {% for m in models if m.vision != false %}
+          <option value="{{ m.name }}" {% if m.name == default_model %}selected{% endif %}>{{ m.name }}</option>
+        {% endfor %}
+        {% if default_model not in pulled %}
+          <option value="{{ default_model }}" selected>{{ default_model }} ({{ t('scan.model_not_pulled') }})</option>
+        {% endif %}
+        {% if models | selectattr('vision', 'equalto', false) | list %}
+          <optgroup label="{{ t('scan.models_no_images') }}">
+            {% for m in models if m.vision == false %}
+              <option value="{{ m.name }}" {% if m.name == default_model %}selected{% endif %}>{{ m.name }}</option>
+            {% endfor %}
+          </optgroup>
+        {% endif %}
+      </select>
+    {% else %}
+      <input type="text" name="model" value="{{ default_model }}">
+    {% endif %}
   </label>
   <button type="submit" id="scan-submit" {% if status.status == 'running' %}disabled{% endif %}>
     {{ t('scan.scan_button', name=(browse_path.name or browse_path)) }}

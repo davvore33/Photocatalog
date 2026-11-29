@@ -47,7 +47,7 @@ The catalog, thumbnails and logs live outside the repository, in your data folde
 
 ### Scanning from the browser
 
-The viewer has a **"+ Scansiona"** page (`/scan`) with a folder browser (shortcuts for Home/Desktop/Pictures/Documents/`/Volumes`, plus a path field) to pick a folder and start a scan without touching the terminal. The scan runs in a background thread on the server and the page polls live progress (files seen, tagged, errors) until it's done — no need to keep the tab open, `photocatalog stats` or a refresh of `/scan` will show the same status. Only one scan runs at a time, and a **"Ferma lo scan in corso"** button appears while it's running to cancel it (it stops at the next file boundary, so it can take a while if it's mid-tag — up to the vision request timeout). Starting a scan on a very shallow path (like `/` or `/Users`) asks for confirmation first, since that could mean walking the entire disk.
+The viewer has a **"+ Scansiona"** page (`/scan`) with a folder browser (shortcuts for Home/Desktop/Pictures/Documents/`/Volumes`, plus a path field) to pick a folder and start a scan without touching the terminal. The model is chosen from a list of what your Ollama has pulled (models that cannot read images are set apart); if the default is not pulled, or Ollama does not answer, the page says so and how to fix it, and the model name can still be typed. The page opens on the folder and model of your last scan. The scan runs in a background thread on the server and the page polls live progress (files seen, tagged, errors) until it's done — no need to keep the tab open, `photocatalog stats` or a refresh of `/scan` will show the same status. Only one scan runs at a time, and a **"Ferma lo scan in corso"** button appears while it's running to cancel it (it stops at the next file boundary, so it can take a while if it's mid-tag — up to the vision request timeout). Starting a scan on a very shallow path (like `/` or `/Users`) asks for confirmation first, since that could mean walking the entire disk.
 
 ### macOS launcher app
 
@@ -60,9 +60,9 @@ scripts/build_macos_app.sh "$HOME/Applications"   # or any writable destination
 
 The app starts `photocatalog serve` on the default catalog if it isn't already running, then opens `http://127.0.0.1:8765` in your default browser. It has no window of its own (`LSUIElement`), so it just launches and gets out of the way.
 
-### Always-visible scan status
+### Activity: the scan in progress, from any page
 
-Whenever a scan is running (started from the browser), a small badge appears at the top-right of **every** page — not just `/scan` — showing the current phase (scanning/tagging/stopping) and folder. Clicking it jumps straight to `/scan`, where the progress panel and the stop button are. A CLI-triggered `scan` isn't tracked by this badge (it's a separate process from the web server), only scans started from the browser are.
+The **Activity** button at the top-right of every page opens a panel over whatever you are looking at (the catalog, a photo, the folders): the folder, the model, the phase and the counts of the scan running now, or of the last one this session, with **Stop** while it runs. After a stop, an error or the end, the panel offers **Resume** / **Scan again** (same folder, same model, one click) and a link that opens the scan page on that folder and model. While a scan runs the button itself shows the phase and the time. A CLI-triggered `scan` is a separate process and is not tracked here; only scans started from the browser are. The last scan is remembered until the viewer is stopped.
 
 ### Opening the original
 

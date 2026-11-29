@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 from werkzeug.datastructures import MultiDict
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_file, url_for
 
-from .. import config, db, logging_setup, thumbnails
+from .. import config, db, logging_setup, providers, thumbnails
 from . import i18n, jobs
 
 logger = logging.getLogger(__name__)
@@ -693,9 +693,17 @@ def create_app(db_path: Path) -> Flask:
     def scan_page():
         conn = get_conn()
         raw_path = request.args.get("path", "").strip()
+        last = jobs.last_job()
+        if not raw_path and last:
+            raw_path = last[0]  # come back to the folder of the last scan, not to the home folder
         browse_path = Path(raw_path).expanduser() if raw_path else Path.home()
         if not browse_path.is_dir():
             browse_path = Path.home()
+
+        # The model picker: what Ollama has pulled, the model of the last scan (or the one asked
+        # for in the link) selected, else the default. None = Ollama did not answer.
+        wanted = request.args.get("model", "").strip() or (last[1] if last else "") or jobs.default_model()
+        models = providers.ollama_models() if config.PROVIDER_KIND == "ollama" else None
 
         entries, list_error = _list_subdirs(browse_path)
 
@@ -707,7 +715,10 @@ def create_app(db_path: Path) -> Flask:
             entries=entries,
             list_error=list_error,
             shortcuts=_shortcuts(),
-            default_model=jobs.default_model(),
+            default_model=wanted,
+            models=models,
+            ollama_url=config.OLLAMA_URL,
+            provider_is_ollama=config.PROVIDER_KIND == "ollama",
             error=request.args.get("error"),
             model_stats=db.model_speed_stats(conn),
         )
@@ -717,17 +728,24 @@ def create_app(db_path: Path) -> Flask:
         folder_str = request.form.get("folder", "").strip()
         model = request.form.get("model", "").strip() or jobs.default_model()
         folder = Path(folder_str).expanduser()
+        wants_json = request.accept_mimetypes.best == "application/json"  # the Activity panel
+
+        def refuse(code: str, status: int):
+            if wants_json:
+                return jsonify(started=False, error=code), status
+            return redirect(url_for("scan_page", path=folder_str, error=code))
 
         if not folder.is_dir():
-            return redirect(url_for("scan_page", path=folder_str, error="notfound"))
-
+            return refuse("notfound", 400)
         try:
             started = jobs.start_scan(app.config["DB_PATH"], folder, model)
         except jobs.NeedsTerminal:
-            return redirect(url_for("scan_page", path=folder_str, error="remote"))
+            return refuse("remote", 400)
         if not started:
-            return redirect(url_for("scan_page", path=folder_str, error="busy"))
+            return refuse("busy", 409)
 
+        if wants_json:
+            return jsonify(started=True, error=None)
         return redirect(url_for("scan_page", path=folder_str))
 
     @app.route("/scan/status")
@@ -736,7 +754,9 @@ def create_app(db_path: Path) -> Flask:
 
     @app.route("/scan/stop", methods=["POST"])
     def scan_stop():
-        jobs.request_stop()
+        stopped = jobs.request_stop()
+        if request.accept_mimetypes.best == "application/json":
+            return jsonify(stopped=stopped)
         return redirect(url_for("scan_page", path=request.form.get("folder", "")))
 
     @app.route("/quit", methods=["POST"])

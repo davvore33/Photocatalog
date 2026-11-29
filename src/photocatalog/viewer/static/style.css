@@ -122,24 +122,62 @@ a { color: inherit; }
   gap: 1rem;
 }
 
-.scan-status-badge {
+.activity { position: relative; }
+.activity-button {
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.3rem 0.7rem;
-  border-radius: 999px;
-  background: var(--bg-card);
-  color: inherit;
-  text-decoration: none;
-  font-size: 0.8rem;
+  font: inherit;
+  font-size: var(--text-s);
+  color: var(--fg);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-pill);
+  padding: var(--space-1) var(--space-3);
+  min-height: var(--target);
+  cursor: pointer;
 }
-.scan-status-badge .dot {
+.activity-button:hover, .activity-button[aria-expanded="true"] { background: var(--bg-card); }
+.activity-button .dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--accent);
   animation: pulse 1.5s ease-in-out infinite;
 }
+.activity-panel {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  z-index: 40;
+  width: min(24rem, calc(100vw - 2rem));
+  padding: var(--space-4);
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card, 12px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+}
+.activity-title { margin: 0 0 var(--space-2); font-size: 1.05rem; }
+.activity-meta { margin: 0 0 var(--space-1); }
+.activity-folder { font-size: var(--text-s); overflow-wrap: anywhere; }
+.activity-facts { margin: 0 0 var(--space-3); font-size: var(--text-s); color: var(--muted); }
+.activity-panel .scan-counts { margin: 0 0 var(--space-3); font-size: var(--text-s); gap: 0.25rem 1rem; }
+.activity-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.activity-actions button {
+  font: inherit;
+  padding: 0.45rem 1rem;
+  min-height: var(--target);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+}
+.activity-actions button.primary { background: var(--accent); color: var(--on-accent, #fff); border-color: transparent; font-weight: 600; }
+.activity-actions button.danger { border-color: var(--danger); color: var(--danger); }
+.activity-actions button:disabled { opacity: 0.6; cursor: default; }
+.activity-link { display: inline-flex; align-items: center; min-height: var(--target); }
 @keyframes pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }

@@ -115,6 +115,47 @@ class OllamaProvider(_Metered):
         return f"cannot reach Ollama at {self.url} (is it running?): {exc}"
 
 
+_models_cache: dict = {"at": 0.0, "url": None, "models": None}
+MODELS_CACHE_SECONDS = 30.0
+
+
+def ollama_models(url: str | None = None, timeout: float = 3.0, use_cache: bool = True) -> list[dict] | None:
+    """The models the Ollama server has pulled, for the browser's model picker.
+
+    Each is {"name", "vision"}: vision is True/False when the server says whether the model reads
+    images (recent Ollama reports `capabilities`), None when it does not say. Returns None when
+    the server cannot be reached, so the caller can say that rather than show an empty list.
+    The answer is kept for MODELS_CACHE_SECONDS: the scan page asks on every load."""
+    url = url or config.OLLAMA_URL
+    now = time.monotonic()
+    if use_cache and _models_cache["url"] == url and now - _models_cache["at"] < MODELS_CACHE_SECONDS:
+        return _models_cache["models"]
+
+    parts = urlsplit(url)
+    base = f"{parts.scheme}://{parts.netloc}"
+    models: list[dict] | None
+    try:
+        resp = requests.get(f"{base}/api/tags", timeout=timeout)
+        resp.raise_for_status()
+        names = sorted(m["name"] for m in resp.json().get("models", []) if m.get("name"))
+        models = []
+        for name in names:
+            vision_capable = None
+            try:
+                shown = requests.post(f"{base}/api/show", json={"model": name}, timeout=timeout)
+                capabilities = shown.json().get("capabilities") if shown.ok else None
+                if isinstance(capabilities, list):
+                    vision_capable = "vision" in capabilities
+            except (requests.RequestException, ValueError):
+                pass
+            models.append({"name": name, "vision": vision_capable})
+    except (requests.RequestException, ValueError, KeyError, AttributeError):
+        models = None
+
+    _models_cache.update(at=now, url=url, models=models)
+    return models
+
+
 STRUCTURED_MODES = ("json_schema", "json_object", "none")
 
 _OUT_OF_CREDIT_RE = re.compile(r"insufficient[_ ]quota|billing|credit|exceeded your current quota", re.I)
