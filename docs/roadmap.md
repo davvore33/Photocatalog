@@ -41,7 +41,7 @@ Goal: know what is true today on all three OSes and at 100k photos, so later pha
 - Done: INV-5, INV-3 (`prune` and `compact` had no backup), LICENSE and metadata, path tests (they found a real bug: a case-only or accent-only rename created a duplicate row on macOS/Windows; fixed with `_respelled`), benchmark script and [results](benchmarks.md).
 - CI: the first run failed only on Windows (two viewer bugs that assumed `/` in paths, four POSIX assumptions in tests); fixed in `c1b9e23`, all six jobs green. Linux and macOS passed first time.
 - Still unmeasured: Windows drive-letter/UNC behaviour on a real machine, the real-NAS scan time, Windows/Linux benchmark numbers, and the Q-6 thresholds are still awaiting your decision.
-- The 100k risk did not materialize: every page ≤ 150 ms warm, so no index or query work is needed before phase 1.
+- The 100k risk did not materialize: every page ≤ 150 ms warm at the time (≤ 265 ms since the date tree of phase 2b, see [benchmarks](benchmarks.md)), so no index or query work is needed before phase 1.
 
 ## Phase 1 — Foundations
 

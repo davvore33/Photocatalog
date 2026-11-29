@@ -98,7 +98,7 @@ Extension happens at **boundaries** (config, external programs, a documented dat
 
 | ID | Requirement | P | Today |
 |---|---|---|---|
-| NFR-1 | **Scale: 100,000 photos.** Grid, filters, `/folders`, `/api/day-counts` stay responsive. Thresholds to be fixed (proposal: < 1 s p95) and verified on a synthetic catalog. | M | 🟡 (warm cache: every page ≤ 150 ms at 100k synthetic and 48.7k real; cold cache and NAS not measured, see [benchmarks](benchmarks.md)) |
+| NFR-1 | **Scale: 100,000 photos.** Grid, filters, `/folders`, `/api/day-counts` stay responsive. Thresholds to be fixed (proposal: < 1 s p95) and verified on a synthetic catalog. | M | 🟡 (warm cache: every page ≤ 265 ms at 100k synthetic and ≤ 260 ms at 48.9k real, date tree included; cold cache and NAS not measured, see [benchmarks](benchmarks.md)) |
 | NFR-2 | **Cross-platform:** macOS, Windows, Linux with the same features; test suite in CI on all three. | M | ✅ (suite green on macOS, Windows, Linux × Python 3.10 and 3.14; the first run found two Windows path bugs in the viewer, now fixed) |
 | NFR-3 | **Data in the OS-standard directories** (Application Support / AppData / XDG), not `~/.photocatalog`. | S | 🟡 (new installs use the OS folders; an existing `~/.photocatalog` is kept and never moved; no migrate command) |
 | NFR-4a | **No terminal after installation.** One command (or shortcut) starts the app and opens the browser; scanning, setup, provider choice and maintenance all happen in the viewer. | M | 🟡 |
