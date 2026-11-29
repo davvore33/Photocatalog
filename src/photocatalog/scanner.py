@@ -252,6 +252,7 @@ def scan_stage_a(
     files = list(iter_image_files(folder, skip_raw=skip_raw, exclude=exclude))
     total = len(files)
     logger.info("scan stage A: found %d image files", total)
+    left_out = {row["path"] for row in db.removed_paths(conn)}  # taken out of the catalog on purpose
     last_progress = time.monotonic()
     for path in files:
         if cancel_event is not None and cancel_event.is_set():
@@ -265,6 +266,8 @@ def scan_stage_a(
             )
         summary.scanned += 1
         path_str = str(path.resolve())
+        if path_str in left_out:
+            continue
 
         size, mtime = stat_fingerprint(path)
         existing = db.get_image_by_path(conn, path_str)

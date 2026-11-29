@@ -14,7 +14,7 @@ Photocatalog catalogs and makes searchable the photos **already on disk**, witho
 | ID | Invariant | Today |
 |---|---|---|
 | INV-1 | **Local by default.** Nothing leaves the user's machine unless the user has explicitly set up a remote inference provider, after reading what is sent (FR-20 to FR-26). There is never telemetry. Even with a remote provider, only the downscaled image and the prompt are sent: never paths, EXIF or GPS. | 🟡 (the request carries only a resized, re-encoded JPEG: no EXIF, GPS or path; a remote provider is refused until the user consented to that endpoint) |
-| INV-2 | **Originals are read-only.** The software never modifies, moves, renames or deletes the user's files. Opening them or revealing them in the file manager is allowed. | ✅ |
+| INV-2 | **Originals are read-only, except for what the user asks, one photo at a time.** The software never modifies, moves, renames or deletes the user's files on its own: a scan, a tagging run, `prune`, `dates` and every other command leave them alone. The viewer may move one photo's file to the system Trash, or rewrite one JPEG's capture date and keywords, only when the user has switched that on in the settings file (`[files] allow_changes`, off by default), asked for it on that photo, and confirmed after seeing what changes (FR-33, FR-34, D-18). Opening files or revealing them in the file manager is always allowed. | ✅ (`filemods.py`; the batch commands still never write a file) |
 | INV-3 | **Backup before bulk writes.** Any operation that rewrites or deletes catalog data in bulk first makes a safety copy. | ✅ (`tags`, `dates`, `prune`, `compact`) |
 | INV-4 | **Derived data never poses as real data.** Estimated values (guessed dates) are always labeled, filterable, and never overwrite the original. | ✅ |
 | INV-5 | **Loopback only.** The viewer listens only on 127.0.0.1 and refuses other addresses; this is why it needs no authentication. | ✅ (`serve` refuses non-loopback hosts) |
@@ -36,6 +36,8 @@ Image editing · import/copy into a managed library · sync or cloud storage · 
 | FR-3 | Scan can be interrupted and resumed; a failure on one file never stops the others. | M | ✅ |
 | FR-4 | Start and monitor a scan **from the viewer**, with folder picker and progress; no terminal. | M | ✅ |
 | FR-5 | **Offline volumes:** photos on an unplugged drive stay in the catalog, marked unavailable, and are not removed by `prune`. | S | ❓ |
+| FR-33 | **Remove a photo** from the viewer, two ways: from the catalog only (the file stays, scans skip it afterwards, `photocatalog removed` lists and releases them), or the file to the system Trash and the catalog entry together (never a permanent delete; with no Trash nothing happens). The file action needs `[files] allow_changes` and a confirmation page. | S | ✅ |
+| FR-34 | **Edit a photo's capture date and tags**, written into the JPEG (EXIF date, XMP keywords) and the catalog together, so a later scan does not undo or contradict either. Review page showing before and after, then confirmation; pixels are never re-encoded; RAW, HEIC and other formats are refused; a file with unusual metadata is refused rather than rewritten; the new file is checked and swapped in with one rename. Needs `[files] allow_changes`. No undo (editing the values again is the way back); Finder tags are not carried over. | S | ✅ |
 | FR-32 | **Scan exclusions:** folders or patterns skipped by the scanner (NAS system folders, the folder where batch exports land). Otherwise exported files are scanned as new photos and, with a paid provider, tagged at a cost. | S | ✅ (`[scan] exclude` and `scan --exclude`; `scan --prune` removes what was catalogued before the pattern existed) |
 
 ### AI tagging
@@ -131,7 +133,7 @@ Extension happens at **boundaries** (config, external programs, a documented dat
 - **License:** GPL-3.0-or-later. Current dependencies (Pillow, requests, piexif, Flask, rawpy/LibRaw, pillow-heif) are compatible. Confirmed with plugins in mind (D-14).
 - **Build:** setuptools, Python ≥ 3.10, SQLite, Flask. v1 is installed with `pipx`/`pip`; per-OS installers come later (D-12).
 - **Ollama** is optional but recommended; remote Ollama and remote APIs are allowed, always opt-in (INV-1).
-- **Prepared for file management:** hash identity (INV-6) and metadata writes kept apart from files. When it arrives it will need dry run, undo and trash; not in v1.
+- **File management:** one photo at a time from the viewer (FR-33, FR-34, D-18): Trash, no permanent delete, a review page as the dry run. Batch rename/move and an undo are still not in v1.
 - **Extension model:** boundaries first (user configuration, external commands, documented database). An in-process Python plugin API is not in v1 (Q-9).
 - **Local API** for external apps: possible later, not a priority. It relies on INV-5.
 
@@ -154,6 +156,7 @@ Extension happens at **boundaries** (config, external programs, a documented dat
 | D-15 | Extensibility wanted: users manage the database as they prefer, open trusted external software from the app, and run batch operations on photos (FR-27 to FR-31). |
 | D-16 | The database is documented and readable (stable views), but direct writes are best effort and at the user's risk; the schema is not frozen (NFR-7 keeps priority). |
 | D-17 | Batch operations in v1 are export and conversion, run as external commands; rename/move is not a v1 use case. |
+| D-18 | INV-2 relaxed (2026-11-29, the author's decision) so the viewer can delete a photo's file and edit its date and tags in the file. Safeguards: off by default behind a profile switch, one photo at a time, a confirmation page with the exact change, the Trash instead of delete, JPEG only for writes, refusal over guessing, and POSTs accepted only for `localhost`/`127.0.0.1` host names (DNS rebinding). Batch commands keep INV-2 whole. |
 
 ## 9. Open questions
 

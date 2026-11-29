@@ -38,6 +38,7 @@ _SCHEMA = {
         "price_input_per_million": float, "price_output_per_million": float, "currency": str,
     },
     "scan": {"exclude": list},
+    "files": {"allow_changes": bool},
     "tags": {"aliases": dict},
     "dates": {"sources": list, "filename_patterns": list, "cameras": dict},
 }
@@ -56,6 +57,9 @@ def _check(table: dict, schema: dict, where: str) -> None:
             _check(value, expected, label + ".")
         elif expected is float and isinstance(value, (int, float)) and not isinstance(value, bool):
             continue  # TOML writes 3 for 3.0
+        elif expected is bool:
+            if not isinstance(value, bool):
+                raise ProfileError(f"{label!r} must be true or false, got {type(value).__name__}")
         elif isinstance(value, bool) or not isinstance(value, expected):
             raise ProfileError(f"{label!r} must be a {expected.__name__}, got {type(value).__name__}")
 
@@ -183,6 +187,8 @@ def apply(profile: dict) -> None:
         config.PROVIDER_PRICE_OUT = float(provider["price_output_per_million"])
     if "currency" in provider:
         config.PROVIDER_CURRENCY = provider["currency"].strip()
+    if "allow_changes" in profile.get("files", {}):
+        config.FILES_ALLOW_CHANGES = profile["files"]["allow_changes"]
     if "exclude" in profile.get("scan", {}):
         config.SCAN_EXCLUDE = list(profile["scan"]["exclude"])
     if "aliases" in profile.get("tags", {}):

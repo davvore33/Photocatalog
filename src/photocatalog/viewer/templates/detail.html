@@ -41,6 +41,20 @@
       {% endif %}
     {% endif %}
 
+    <h2>{{ t('files.manage_heading') }}</h2>
+    {% if edited %}{{ notice('info', t('files.edited')) }}{% endif %}
+    <div class="manage-links">
+      {% if files_allowed and can_rewrite %}
+        <a class="button" href="{{ url_for('edit_photo', image_id=image.id, back=back_qs) }}">{{ t('files.edit_link') }}</a>
+      {% endif %}
+      <a class="button" href="{{ url_for('remove_photo', image_id=image.id, back=back_qs) }}">{{ t('files.remove_link') }}</a>
+    </div>
+    {% if not files_allowed %}
+      <p class="muted">{{ t('files.disabled_hint') }}</p>
+    {% elif not can_rewrite %}
+      <p class="muted">{{ t('files.not_jpeg_hint') }}</p>
+    {% endif %}
+
     <h2>{{ t('detail.dominant_color_heading') }}</h2>
     <div class="palette">
       {% for p in palette %}

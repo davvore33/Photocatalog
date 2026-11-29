@@ -37,6 +37,7 @@ photocatalog stop                          # stop it (or press "Stop viewer" in 
 photocatalog stats                         # catalog statistics
 photocatalog prune                         # remove entries for files that no longer exist (backs up first)
 photocatalog compact                       # strip unused EXIF blobs from older entries and shrink the DB (backs up first)
+photocatalog removed [--release PATH]      # photos you took out of the catalog with their file kept; let scans see one again
 photocatalog tags consolidate [--apply]    # merge plural/synonym/spelling variants of tags (dry run by default)
 photocatalog tags merge a b --into c       # fold specific tags into one
 ```
@@ -68,6 +69,23 @@ The **Activity** button at the top-right of every page opens a panel over whatev
 
 The detail page has **Open** (the file's default app, e.g. Preview or Lightroom for RAW) and **Show in Finder** buttons. They act on the machine running the viewer, so they only answer requests from that machine.
 
+### Removing and editing a photo
+
+The detail page has a **Manage** section.
+
+- **Remove from the catalog** takes the photo out of the catalog and leaves the file alone. Later scans skip that path, so it does not come back; `photocatalog removed` lists these photos and `photocatalog removed --release PATH` (or `--release-all`) lets scans see them again. This is always available.
+- **Move the file to the Trash** puts the original in the system Trash (you can get it back from there) and removes the photo from the catalog. It never deletes for good: if the Trash is not available (some network drives have none) nothing happens.
+- **Edit date and tags** writes the capture date (EXIF) and the tags (as XMP keywords) into the JPEG *and* the catalog together. You see the before and after first and confirm. The picture is never re-encoded: only the header in front of the image data changes, and the new file is checked before it replaces the old one. RAW, HEIC and other formats are refused; so is a JPEG whose metadata cannot be rewritten without risk (the page says why). Keywords the file already had are replaced by the tags you wrote. There is no undo: edit the values again. Finder labels and tags on the file are not carried over.
+
+The last two change your files, so they are **off until you switch them on** in the settings file:
+
+```toml
+[files]
+allow_changes = true
+```
+
+The viewer accepts these requests only from the machine it runs on, and only when the page was reached as `localhost` or `127.0.0.1`. A scan, tagging and the other commands never modify your files.
+
 ### Keeping the tag vocabulary small
 
 The vision model words things differently from photo to photo, so one concept ends up under many tags (`banner` / `banners`, `street_lamp` / `street lamp`, `raised arm` / `arm raised`). `photocatalog tags consolidate` shows what it would merge and `--apply` does it (after backing up the catalog next to it as `catalog.db.bak-<timestamp>`): spelling/underscore variants, plurals whose singular already exists (`glasses` is deliberately not merged into `glass`; English only, so it is skipped when your tag language is not English), the same words in a different order, the synonyms you listed under `[tags.aliases]` in your settings file (none by default; [`examples/profile-author.toml`](examples/profile-author.toml) has one photographer's list, e.g. `demonstration` → `protest`), and junk such as leaked JSON or bare numbers. Every merge is remembered in `tag_aliases`, so later scans use the same names. On a real 14k-photo catalog this took 4073 tags down to 3555.
@@ -96,6 +114,11 @@ language = "English"       # the language of the tags
 # Folders and files the scan leaves out: a name matches at any depth, a path with "/" starts from the
 # scanned folder, "*" and "?" are wildcards, case is ignored. `scan --exclude PATTERN` adds more.
 # exclude = ["@eaDir", "#recycle", "Exports/web", "*.tmp"]
+
+[files]
+# The viewer may move a photo's file to the Trash and write a JPEG's date and tags into it, only if you
+# turn this on (see "Removing and editing a photo"). Off by default.
+# allow_changes = true
 
 [tags.aliases]             # synonyms for `tags consolidate`
 "street lamp" = "lamp"
@@ -211,3 +234,5 @@ pytest
 ## Future plans
 
 - Export tags as IPTC/XMP keywords (via `exiftool`) for import into Adobe Lightroom.
+- Select several photos in the grid (a checkbox on each) and act on the chosen set: export just those to CSV, remove them from the catalog in one go. Doing that to the *files* in bulk would need a backup first and a stronger confirmation than the one-photo-at-a-time rule of INV-2 (see D-18).
+- Click a photo's dominant colour to filter the grid by it (the grid used to show that colour as a dot on each photo, which did nothing; it was removed).

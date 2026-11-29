@@ -13,6 +13,12 @@ def _write(tmp_path: Path, text: str) -> Path:
     return path
 
 
+def test_changing_files_is_off_unless_the_profile_turns_it_on(tmp_path):
+    assert config.FILES_ALLOW_CHANGES is False
+    profile.apply(profile.load(_write(tmp_path, "[files]\nallow_changes = true")))
+    assert config.FILES_ALLOW_CHANGES is True
+
+
 def test_a_missing_profile_is_an_empty_one(tmp_path):
     assert profile.load(tmp_path / "nothing.toml") == {}
 
@@ -70,6 +76,9 @@ filename_patterns = ['(\\d{4})(\\d{2})(\\d{2})_IMG']
         ('language = "fr"', "'language' is 'fr'"),
         ("[dates]\nsources = []", "'dates.sources' is empty"),
         ('[tags.aliases]\n"a,b" = "c"', "a tag name is"),
+        ('[files]\nallow_changes = "yes"', "'files.allow_changes' must be true or false"),
+        ("[files]\nallow_changes = 1", "must be true or false"),
+        ("[files]\nallow = true", "unknown setting 'files.allow'"),
     ],
 )
 def test_a_bad_profile_is_refused_with_a_message_naming_the_problem(tmp_path, text, message):

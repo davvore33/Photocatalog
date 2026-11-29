@@ -1,0 +1,172 @@
+"""What the viewer's "remove" and "edit" buttons do to the catalog and to the user's files.
+
+* ``remove_from_catalog``: the row goes, the file stays, and its path is remembered so a scan does
+  not add it back (``photocatalog removed`` lists and releases them). Touches no file: always on.
+* ``delete_photo``: the file to the system Trash, then the row. Needs ``[files] allow_changes``.
+* ``plan_edit`` / ``apply_edit``: the capture date and the tags, written into the JPEG *and* the
+  catalog together (a change to only one would be undone or contradicted by the other at the next
+  scan). ``plan_edit`` writes nothing and says what would change: that is the dry run the viewer
+  shows before asking for confirmation. Needs ``[files] allow_changes``.
+
+Everything that goes wrong is a ``FileChangeError`` with a ``code`` (see ``filemods``); a file the
+code could not change is exactly as it was.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import config, db, filemods, scanner, tags
+from .filemods import FileChangeError
+from .hashing import sha256_file, stat_fingerprint
+
+logger = logging.getLogger(__name__)
+
+MAX_TAGS = 60
+_DATE_FORMS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d")
+_TIME_RE = re.compile(r"^\d{4}:\d{2}:\d{2} (\d{2}:\d{2}:\d{2})$")
+_DEFAULT_TIME = "12:00:00"  # a date alone: noon, so no time zone moves it to the next day
+
+
+@dataclass
+class EditPlan:
+    date_old: str | None  # what the catalog shows now, "YYYY-MM-DD HH:MM:SS"
+    date_new: str | None  # EXIF form "YYYY:MM:DD HH:MM:SS"; None: the date stays
+    tags_old: list[str]
+    tags_new: list[str] | None  # None: the tags stay
+    keywords_in_file: list[str] | None  # what the JPEG's XMP holds now (replaced when tags change)
+
+    @property
+    def date_new_display(self) -> str | None:
+        return self.date_new.replace(":", "-", 2) if self.date_new else None
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def require_allowed() -> None:
+    if not config.FILES_ALLOW_CHANGES:
+        raise FileChangeError("disabled")
+
+
+# ---- removing ----------------------------------------------------------------------------------
+
+
+def remove_from_catalog(conn: sqlite3.Connection, row: sqlite3.Row, remember: bool = True) -> None:
+    """Take the photo out of the catalog and keep scans from adding it back (``remember``; there is
+    nothing to keep out when the file is already gone). The file is not touched."""
+    db.delete_image(conn, row["id"])
+    scanner._drop_thumbnail_if_unused(conn, row["file_hash"])
+    if remember:
+        db.remember_removed(conn, row["path"], _now())
+    logger.info("removed from the catalog (file kept: %s): %s", remember, row["path"])
+
+
+def delete_photo(conn: sqlite3.Connection, row: sqlite3.Row) -> None:
+    """Move the file to the Trash and take the photo out of the catalog. If the Trash refuses,
+    nothing changes."""
+    require_allowed()
+    path = Path(row["path"])
+    if path.exists():
+        filemods.move_to_trash(path)
+    db.delete_image(conn, row["id"])
+    scanner._drop_thumbnail_if_unused(conn, row["file_hash"])
+    logger.info("moved to the Trash and removed from the catalog: %s", row["path"])
+
+
+# ---- editing -----------------------------------------------------------------------------------
+
+
+def _parse_date(text: str, current_exif: str | None) -> str:
+    text = text.strip().replace("T", " ")
+    for form in _DATE_FORMS:
+        try:
+            moment = datetime.strptime(text, form)
+        except ValueError:
+            continue
+        if form == "%Y-%m-%d":
+            kept = _TIME_RE.match(current_exif or "")
+            time_part = kept.group(1) if kept else _DEFAULT_TIME
+            return moment.strftime("%Y:%m:%d") + " " + time_part
+        return moment.strftime("%Y:%m:%d %H:%M:%S")
+    raise FileChangeError("bad_date", text)
+
+
+def _parse_tags(conn: sqlite3.Connection, text: str) -> list[str]:
+    result: list[str] = []
+    invalid: list[str] = []
+    for raw in re.split(r"[,\n;]", text):
+        raw = raw.strip()
+        if not raw:
+            continue
+        name = tags.canonical_name(conn, raw)
+        if not name:
+            invalid.append(raw)
+        elif name not in result:
+            result.append(name)
+    if invalid:
+        raise FileChangeError("bad_tags", ", ".join(invalid))
+    if len(result) > MAX_TAGS:
+        raise FileChangeError("too_many_tags", str(len(result)))
+    return result
+
+
+def plan_edit(conn: sqlite3.Connection, row: sqlite3.Row, date_text: str, tags_text: str | None) -> EditPlan:
+    """What saving this form would change. Writes nothing."""
+    require_allowed()
+    path = Path(row["path"])
+    if not path.exists():
+        raise FileChangeError("file_missing", str(path))
+    if not filemods.can_rewrite(path):
+        raise FileChangeError("unsupported_format", path.suffix)
+
+    current = row["exif_datetime_original"]
+    date_new = _parse_date(date_text, current) if date_text.strip() else None
+    if date_new == current:
+        date_new = None
+    tags_old = db.get_tags_for_image(conn, row["id"])
+    tags_new = _parse_tags(conn, tags_text) if tags_text is not None else None
+    if tags_new is not None and sorted(tags_new) == sorted(tags_old):
+        tags_new = None
+    if date_new is None and tags_new is None:
+        raise FileChangeError("nothing_to_change")
+    shown = current.replace(":", "-", 2) if current and _TIME_RE.match(current) else None
+    return EditPlan(
+        date_old=shown,
+        date_new=date_new,
+        tags_old=tags_old,
+        tags_new=tags_new,
+        keywords_in_file=filemods.read_keywords(path) if tags_new is not None else None,
+    )
+
+
+def apply_edit(conn: sqlite3.Connection, row: sqlite3.Row, plan: EditPlan) -> None:
+    """Write the plan into the file, then bring the catalog row in line with the file that is
+    now on disk (new hash, size, date, thumbnail) without losing its tags."""
+    require_allowed()
+    path = Path(row["path"])
+    filemods.rewrite_jpeg(path, date=plan.date_new, keywords=plan.tags_new)
+    logger.info(
+        "edited %s: date %s -> %s, tags %s -> %s",
+        path, plan.date_old, plan.date_new, plan.tags_old, plan.tags_new,
+    )
+
+    size, mtime = stat_fingerprint(path)
+    new_hash = sha256_file(path)
+    fields = scanner._extract_static_fields(path, new_hash)
+    if fields is None:  # the file is written and was checked: a rescan will pick it up
+        raise FileChangeError("reread_failed", str(path))
+    fields.update(file_hash=new_hash, file_size=size, mtime=mtime, updated_at=_now())
+    if plan.date_new is not None:
+        fields.update(date_inferred=None, date_source=None)  # now a real date (INV-4)
+    if plan.tags_new is not None and row["tags_status"] in ("pending", "error"):
+        fields.update(tags_status="done", error_message=None)  # the model must not overwrite them
+    db.update_image(conn, row["id"], fields)
+    if plan.tags_new is not None:
+        db.set_tags(conn, row["id"], plan.tags_new)
+    scanner._drop_thumbnail_if_unused(conn, row["file_hash"])

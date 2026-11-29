@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from photocatalog import db
+from photocatalog import config, db
 from photocatalog.viewer import i18n
 from photocatalog.viewer.app import create_app
 
@@ -102,8 +102,12 @@ def _name(item: dict, page: Page) -> str:
 
 
 @pytest.fixture
-def pages(tmp_path):
+def pages(tmp_path, monkeypatch):
     """The same catalog rendered as every page, in both languages."""
+    from jpeg_helpers import make_jpeg
+
+    monkeypatch.setattr(config, "FILES_ALLOW_CHANGES", True)  # so the file actions have their pages
+    real = make_jpeg(tmp_path / "real.jpg")
     conn = db.connect(tmp_path / "catalog.db")
     row = {"file_size": 100, "mtime": 1.0, "added_at": "2026-01-01T00:00:00", "updated_at": "2026-01-01T00:00:00"}
     ok = db.insert_image(conn, {**row, "path": "/photos/a.jpg", "file_hash": "a", "tags_status": "done",
@@ -112,6 +116,9 @@ def pages(tmp_path):
     db.set_tags(conn, ok, ["beach", "sunset"])
     bad = db.insert_image(conn, {**row, "path": "/photos/b.jpg", "file_hash": "b", "tags_status": "error",
                                  "error_message": "Ollama non risponde"})
+    here = db.insert_image(conn, {**row, "path": str(real), "file_hash": "c", "tags_status": "done",
+                                  "exif_datetime_original": "2024:03:05 10:00:00"})
+    db.set_tags(conn, here, ["beach"])
     conn.close()
 
     app = create_app(tmp_path / "catalog.db")
@@ -127,13 +134,25 @@ def pages(tmp_path):
         "scan": f"/scan?path={tmp_path}",
         "scan-notfound": "/scan?error=notfound",
         "scan-remote": "/scan?error=remote",
+        "remove": f"/image/{here}/remove",
+        "remove-file-missing": f"/image/{ok}/remove",
+        "edit": f"/image/{here}/edit",
+        "edit-review": (f"/image/{here}/edit", {"date": "2023-01-02", "tags": "beach, sea"}),
+        "edit-error": (f"/image/{here}/edit", {"date": "yesterday", "tags": "beach"}, 400),
+        "file-error": (f"/image/{here}/remove", {"mode": "nonsense"}, 400),  # the result page, for an error
     }
 
     def fetch(name: str, lang: str) -> str:
         with app.test_client() as c:
             c.set_cookie("lang", lang)
-            resp = c.get(urls[name])
-            assert resp.status_code == 200, (name, resp.status_code)
+            target = urls[name]
+            if isinstance(target, tuple):
+                resp = c.post(target[0], data=target[1])
+                expected = target[2] if len(target) > 2 else 200
+            else:
+                resp = c.get(target)
+                expected = 200
+            assert resp.status_code == expected, (name, resp.status_code)
             return resp.get_data(as_text=True)
 
     fetch.names = list(urls)
@@ -141,7 +160,8 @@ def pages(tmp_path):
 
 
 NAMES = ["grid", "grid-filtered", "grid-no-results", "folders", "folder-open", "detail", "detail-error",
-         "scan", "scan-notfound", "scan-remote"]
+         "scan", "scan-notfound", "scan-remote", "remove", "remove-file-missing", "edit", "edit-review",
+         "edit-error", "file-error"]
 
 
 @pytest.mark.parametrize("lang", ["it", "en"])
@@ -175,7 +195,7 @@ def test_page_passes_the_structural_checks(pages, name, lang):
 def test_grid_cards_are_named_by_the_file(pages):
     page = Page(pages("grid", "en"))
     cards = [link for link in page.links if "card" in (link["attrs"].get("class") or "")]
-    assert {c["attrs"]["aria-label"] for c in cards} == {"a.jpg", "b.jpg"}
+    assert {c["attrs"]["aria-label"] for c in cards} == {"a.jpg", "b.jpg", "real.jpg"}
 
 
 def test_an_empty_search_says_so_and_offers_a_way_out(pages):

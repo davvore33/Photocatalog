@@ -102,6 +102,9 @@ DATE_SOURCES = None  # None: every source (`dates infer` is only ever run on req
 DATE_FILENAME_PATTERNS: list[str] = []  # extra regexes with three groups: year, month, day
 SCAN_EXCLUDE: list[str] = []  # folder/file patterns the scan leaves out (FR-32)
 DATE_CAMERAS: dict[str, str] = {}  # folder name -> camera model, for folders with no dated photo
+# INV-2: the viewer may move a photo to the Trash or rewrite a JPEG's date and keywords only when the
+# user has switched it on in the profile ([files] allow_changes). Off by default.
+FILES_ALLOW_CHANGES = False
 
 THUMBNAIL_SIZE = (320, 320)
 

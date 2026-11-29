@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}{{ t('files.edit_title') }} - Photocatalog{% endblock %}
+{% block content %}
+{% from "_notice.html" import notice with context %}
+<h1>{{ t('files.edit_title') }}</h1>
+<div class="manage-card">
+  <img src="{{ url_for('thumb', image_id=image.id) }}" alt="" width="120">
+  <div>
+    <p><strong>{{ filename }}</strong></p>
+    <p class="path">{{ image.path }}</p>
+  </div>
+</div>
+<p>{{ t('files.edit_intro') }}</p>
+{{ notice('warning', t('files.edit_warning')) }}
+{% if error %}{{ notice('error', error.what, action=error.action, detail=error.detail) }}{% endif %}
+
+<form method="post" action="{{ url_for('edit_photo', image_id=image.id) }}" class="manage-form">
+  <input type="hidden" name="back" value="{{ back_qs }}">
+  <p>
+    <label for="edit-date">{{ t('files.date_label') }}</label>
+    <input type="text" id="edit-date" name="date" value="{{ values.date }}" autocomplete="off" aria-describedby="edit-date-hint">
+    <span id="edit-date-hint" class="muted hint">{{ t('files.date_hint') }}</span>
+  </p>
+  <p>
+    <label for="edit-tags">{{ t('files.tags_label') }}</label>
+    <textarea id="edit-tags" name="tags" rows="4" aria-describedby="edit-tags-hint">{{ values.tags }}</textarea>
+    <span id="edit-tags-hint" class="muted hint">{{ t('files.tags_hint') }}</span>
+  </p>
+  <p class="form-actions">
+    <button type="submit" class="primary">{{ t('files.review_button') }}</button>
+    <a class="back" href="{{ url_for('image_detail', image_id=image.id, back=back_qs) }}">{{ t('files.cancel') }}</a>
+  </p>
+</form>
+{% endblock %}

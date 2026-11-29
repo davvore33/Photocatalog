@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}{{ t('files.remove_title') }} - Photocatalog{% endblock %}
+{% block content %}
+{% from "_notice.html" import notice with context %}
+<h1>{{ t('files.remove_title') }}</h1>
+<div class="manage-card">
+  <img src="{{ url_for('thumb', image_id=image.id) }}" alt="" width="120">
+  <div>
+    <p><strong>{{ filename }}</strong></p>
+    <p class="path">{{ image.path }}</p>
+  </div>
+</div>
+<p>{{ t('files.remove_intro') }}</p>
+
+<form method="post" action="{{ url_for('remove_photo', image_id=image.id) }}" class="manage-form">
+  <input type="hidden" name="back" value="{{ back_qs }}">
+  <div class="manage-choice">
+    <button type="submit" name="mode" value="catalog" aria-describedby="note-catalog">{{ t('files.remove_catalog_button') }}</button>
+    <p id="note-catalog" class="muted">{{ t('files.remove_catalog_note') }}</p>
+  </div>
+  <div class="manage-choice">
+    {% if not exists %}
+      <p class="muted">{{ t('files.remove_file_missing') }}</p>
+    {% elif files_allowed %}
+      <button type="submit" name="mode" value="file" class="danger" aria-describedby="note-file">{{ t('files.remove_file_button') }}</button>
+      <p id="note-file" class="muted">{{ t('files.remove_file_note') }}</p>
+    {% else %}
+      <p class="muted">{{ t('files.disabled_hint') }}</p>
+    {% endif %}
+  </div>
+</form>
+<p><a class="back" href="{{ url_for('image_detail', image_id=image.id, back=back_qs) }}">{{ t('files.cancel') }}</a></p>
+{% endblock %}
