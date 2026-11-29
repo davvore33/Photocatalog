@@ -90,10 +90,10 @@ def test_month_lists_days_that_open_the_grid_for_that_day(client):
 
 def test_breadcrumb_links_back_up_the_tree(client):
     html = _html(client, "/folders?at=2024-03")
-    crumbs = html.split('<nav class="crumbs">')[1].split("</nav>")[0]
+    crumbs = html.split('<nav class="crumbs"')[1].split("</nav>")[0]
     assert ">Cartelle</a>" in crumbs
     assert ">2024</a>" in crumbs
-    assert '<span class="current">Marzo 2024</span>' in crumbs
+    assert '<span class="current" aria-current="page">Marzo 2024</span>' in crumbs
 
 
 def test_camera_filter_limits_folders_and_counts_and_is_carried_in_links(client):
@@ -113,13 +113,18 @@ def test_orientation_filter_applies_to_folders(client):
     assert "20 marzo 2024" not in html
 
 
+def _folder_cards(html: str) -> str:
+    """Only the folder grid: the date panel on the left lists "Senza data" on every page."""
+    return html.split('class="folder-grid"')[1]
+
+
 def test_undated_photos_form_a_folder_only_at_the_top_level(client):
-    top = _html(client, "/folders")
+    top = _folder_cards(_html(client, "/folders"))
     assert "Senza data" in top
     assert "2 foto" in top
     assert "nodate=1" in top
 
-    assert "Senza data" not in _html(client, "/folders?at=2024")
+    assert "Senza data" not in _folder_cards(_html(client, "/folders?at=2024"))
 
 
 def test_undated_folder_opens_the_grid_with_only_those_photos(client):

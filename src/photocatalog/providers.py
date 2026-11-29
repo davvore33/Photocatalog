@@ -13,6 +13,7 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from urllib.parse import urlsplit
 from typing import Protocol
@@ -113,6 +114,52 @@ class OllamaProvider(_Metered):
 
     def unreachable(self, exc: Exception) -> str:
         return f"cannot reach Ollama at {self.url} (is it running?): {exc}"
+
+
+_models_cache: dict = {"at": 0.0, "url": None, "models": None}
+MODELS_CACHE_SECONDS = 30.0
+
+
+def ollama_models(url: str | None = None, timeout: float = 3.0, use_cache: bool = True) -> list[dict] | None:
+    """The models the Ollama server has pulled, for the browser's model picker.
+
+    Each is {"name", "vision"}: vision is True/False when the server says whether the model reads
+    images (recent Ollama reports `capabilities`), None when it does not say. Returns None when
+    the server cannot be reached, so the caller can say that rather than show an empty list.
+    A list is kept for MODELS_CACHE_SECONDS (the scan page asks on every load); a failure is not."""
+    url = url or config.OLLAMA_URL
+    now = time.monotonic()
+    if use_cache and _models_cache["url"] == url and now - _models_cache["at"] < MODELS_CACHE_SECONDS:
+        return _models_cache["models"]
+
+    parts = urlsplit(url)
+    base = f"{parts.scheme}://{parts.netloc}"
+    models: list[dict] | None
+    try:
+        resp = requests.get(f"{base}/api/tags", timeout=timeout)
+        resp.raise_for_status()
+        names = sorted(m["name"] for m in resp.json().get("models", []) if m.get("name"))
+
+        def vision_of(name: str) -> bool | None:
+            try:
+                shown = requests.post(f"{base}/api/show", json={"model": name}, timeout=timeout)
+                capabilities = shown.json().get("capabilities") if shown.ok else None
+                if isinstance(capabilities, list):
+                    return "vision" in capabilities
+            except (requests.RequestException, ValueError):
+                pass
+            return None
+
+        # One request per model, side by side: a slow one must not hold up the page for the rest.
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            visions = list(pool.map(vision_of, names))
+        models = [{"name": n, "vision": v} for n, v in zip(names, visions)]
+    except (requests.RequestException, ValueError, KeyError, AttributeError):
+        # Not cached: the page tells the user to start Ollama, and the next load must see it running.
+        return None
+
+    _models_cache.update(at=now, url=url, models=models)
+    return models
 
 
 STRUCTURED_MODES = ("json_schema", "json_object", "none")

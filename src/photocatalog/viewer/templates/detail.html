@@ -1,17 +1,19 @@
 {% extends "base.html" %}
 {% block title %}{{ filename }} - Photocatalog{% endblock %}
 {% block content %}
+{% from "_notice.html" import notice with context %}
 
 <a class="back" href="{{ url_for('index') }}{{ '?' + back_qs if back_qs else '' }}">{{ t('detail.back') }}</a>
 
 <div class="detail">
   <div class="detail-image">
-    <img class="openable" src="{{ url_for('thumb', image_id=image.id) }}" alt=""
+    <img class="openable" src="{{ url_for('thumb', image_id=image.id) }}"
+         alt="{{ t('detail.image_alt', name=filename, tags=(tags | join(', '))) if tags else filename }}"
          data-open-url="{{ url_for('open_original', image_id=image.id) }}" title="{{ t('detail.open_button') }}">
     <div class="open-actions">
       <button type="button" data-open-url="{{ url_for('open_original', image_id=image.id) }}">{{ t('detail.open_button') }}</button>
       <button type="button" data-open-url="{{ url_for('open_original', image_id=image.id, reveal=1) }}">{{ t('detail.reveal_button') }}</button>
-      <span class="error" id="open-error" hidden>{{ t('detail.open_failed') }}</span>
+      <div id="open-error" hidden>{{ notice('error', t('detail.open_failed'), action=t('detail.open_failed_action')) }}</div>
     </div>
   </div>
 
@@ -32,17 +34,17 @@
         {% endfor %}
       </div>
     {% else %}
-      <p class="muted">
-        {% if image.tags_status == 'pending' %}{{ t('detail.pending') }}
-        {% elif image.tags_status == 'error' %}{{ t('detail.error_prefix', msg=image.error_message) }}
-        {% else %}{{ t('detail.no_tags') }}{% endif %}
-      </p>
+      {% if image.tags_status == 'error' %}
+        {{ notice('error', t('detail.error_title'), action=t('detail.error_action'), detail=image.error_message) }}
+      {% else %}
+        <p class="muted">{% if image.tags_status == 'pending' %}{{ t('detail.pending') }}{% else %}{{ t('detail.no_tags') }}{% endif %}</p>
+      {% endif %}
     {% endif %}
 
     <h2>{{ t('detail.dominant_color_heading') }}</h2>
     <div class="palette">
       {% for p in palette %}
-        <span class="swatch-large" style="background-color: {{ p.hex }};" title="{{ p.hex }} ({{ (p.fraction * 100) | round(1) }}%)"></span>
+        <span class="swatch-large" role="img" style="background-color: {{ p.hex }};" title="{{ p.hex }} ({{ (p.fraction * 100) | round(1) }}%)" aria-label="{{ p.hex }}, {{ (p.fraction * 100) | round(1) }}%"></span>
       {% endfor %}
     </div>
     <p>{{ image.dominant_color_name }} ({{ image.dominant_color_hex }})</p>
@@ -52,8 +54,9 @@
       {% for ifd_name, fields in exif.items() %}
         <h3>{{ ifd_name }}</h3>
         <table class="exif-table">
+          <caption class="sr-only">{{ ifd_name }}</caption>
           {% for key, value in fields.items() %}
-            <tr><th>{{ key }}</th><td>{{ value }}</td></tr>
+            <tr><th scope="row">{{ key }}</th><td>{{ value }}</td></tr>
           {% endfor %}
         </table>
       {% endfor %}

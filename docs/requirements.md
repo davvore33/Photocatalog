@@ -98,7 +98,7 @@ Extension happens at **boundaries** (config, external programs, a documented dat
 
 | ID | Requirement | P | Today |
 |---|---|---|---|
-| NFR-1 | **Scale: 100,000 photos.** Grid, filters, `/folders`, `/api/day-counts` stay responsive. Thresholds to be fixed (proposal: < 1 s p95) and verified on a synthetic catalog. | M | 🟡 (warm cache: every page ≤ 150 ms at 100k synthetic and 48.7k real; cold cache and NAS not measured, see [benchmarks](benchmarks.md)) |
+| NFR-1 | **Scale: 100,000 photos.** Grid, filters, `/folders`, `/api/day-counts` stay responsive. Thresholds to be fixed (proposal: < 1 s p95) and verified on a synthetic catalog. | M | 🟡 (warm cache: every page ≤ 265 ms at 100k synthetic and ≤ 260 ms at 48.9k real, date tree included; cold cache and NAS not measured, see [benchmarks](benchmarks.md)) |
 | NFR-2 | **Cross-platform:** macOS, Windows, Linux with the same features; test suite in CI on all three. | M | ✅ (suite green on macOS, Windows, Linux × Python 3.10 and 3.14; the first run found two Windows path bugs in the viewer, now fixed) |
 | NFR-3 | **Data in the OS-standard directories** (Application Support / AppData / XDG), not `~/.photocatalog`. | S | 🟡 (new installs use the OS folders; an existing `~/.photocatalog` is kept and never moved; no migrate command) |
 | NFR-4a | **No terminal after installation.** One command (or shortcut) starts the app and opens the browser; scanning, setup, provider choice and maintenance all happen in the viewer. | M | 🟡 |
@@ -110,6 +110,7 @@ Extension happens at **boundaries** (config, external programs, a documented dat
 | NFR-9 | Crash resilience: each photo is saved immediately; no scan restarts from zero. | M | ✅ |
 | NFR-10 | Bounded memory: exports and large lists stream. | M | ✅ |
 | NFR-11 | **Updates are manual.** No automatic network check (INV-1). | M | ✅ |
+| NFR-12 | **Accessible viewer: WCAG 2.2 level AA.** Every screen works with the keyboard alone, has a visible focus, a name on every control and image, text at 4.5:1 contrast in light and dark, targets of at least 24 px, no motion when the system asks for less. Checked by `tests/test_viewer_accessibility.py` (structure, contrast) and by a keyboard walkthrough per screen ([ux-review](ux-review.md)). | M | 🟡 (baseline in place and tested; the walkthrough with a screen reader and the people test are not done) |
 
 ## 6. Generalizations needed
 

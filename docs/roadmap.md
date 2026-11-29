@@ -41,7 +41,7 @@ Goal: know what is true today on all three OSes and at 100k photos, so later pha
 - Done: INV-5, INV-3 (`prune` and `compact` had no backup), LICENSE and metadata, path tests (they found a real bug: a case-only or accent-only rename created a duplicate row on macOS/Windows; fixed with `_respelled`), benchmark script and [results](benchmarks.md).
 - CI: the first run failed only on Windows (two viewer bugs that assumed `/` in paths, four POSIX assumptions in tests); fixed in `c1b9e23`, all six jobs green. Linux and macOS passed first time.
 - Still unmeasured: Windows drive-letter/UNC behaviour on a real machine, the real-NAS scan time, Windows/Linux benchmark numbers, and the Q-6 thresholds are still awaiting your decision.
-- The 100k risk did not materialize: every page ≤ 150 ms warm, so no index or query work is needed before phase 1.
+- The 100k risk did not materialize: every page ≤ 150 ms warm at the time (≤ 265 ms since the date tree of phase 2b, see [benchmarks](benchmarks.md)), so no index or query work is needed before phase 1.
 
 ## Phase 1 — Foundations
 
@@ -85,7 +85,7 @@ Goal: before Phase 3 builds new screens (first-run setup, error messages, mainte
 | Item | Reqs | Size | Notes |
 |---|---|---|---|
 | Review of the existing screens: grid, detail, folders, scan, filters, calendar | new | M | Heuristic review, then three or more people who are **not** the author do the core tasks cold (find photos by tag, by date, open the original, scan a folder) while we watch and say nothing. Output: a findings list with severity. |
-| Accessibility baseline (needs a new requirement, proposed **NFR-9**: WCAG 2.2 AA for the viewer) | new | M | Keyboard-only use of every screen, visible focus, contrast, labels on every control, real `alt` text, nothing that needs a mouse (the calendar popup is the likely offender), reduced motion. |
+| Accessibility baseline (**NFR-12**: WCAG 2.2 AA for the viewer, decided) | new | M | Keyboard-only use of every screen, visible focus, contrast, labels on every control, real `alt` text, nothing that needs a mouse (the calendar popup is the likely offender), reduced motion. |
 | Visual system | new | S | Colors, spacing and type sizes as named variables in the one stylesheet; light and dark following the system; one look for buttons, banners, and empty/loading/error states. No UI framework: the viewer stays dependency-free. |
 | One message pattern for errors and notices | NFR-6 | S | What happened, what to do next, technical detail folded away, in both languages. Phase 3's error work builds on it. |
 | Empty states and first impressions | new | S | Empty catalog, no results for a filter, scan running, photos not tagged yet. These are also the entry point of Phase 3's first-run flow. |
@@ -94,7 +94,7 @@ Goal: before Phase 3 builds new screens (first-run setup, error messages, mainte
 
 **Exit:** findings written down with severity and every high one fixed; a keyboard-only walkthrough and an automated accessibility check pass on each screen; a first-time person completes the four core tasks without help; the visual system and the message pattern are documented in `CLAUDE.md` so Phase 3 reuses them.
 
-**Decisions needed:** who the test people are (three to five, not developers, not you), and whether WCAG 2.2 AA is the target or a lighter bar. **Not done here on purpose:** new features. This phase changes how existing things look and behave.
+**Decisions needed:** who the test people are (three to five, not developers, not you), (WCAG 2.2 AA is decided: NFR-12). **Not done here on purpose:** new features. This phase changes how existing things look and behave.
 
 ## Phase 3 — No terminal after install
 
@@ -146,5 +146,5 @@ Goal: users take their data and photos to other tools.
 | Phase 0 | **Q-6** performance thresholds (the benchmark gives candidate numbers). |
 | Phase 2 | **Q-4** which remote APIs beyond an OpenAI-compatible endpoint. |
 | Phase 2 | **Q-5** is the "local only" folder flag wanted? |
-| Phase 2b | **Q-10** accessibility target (proposal: WCAG 2.2 AA) and who the test people are. |
+| Phase 2b | **Q-10** who the test people are (three to five, not developers). The accessibility target is decided: WCAG 2.2 AA (NFR-12). |
 | After v1.0 | **Q-9** is an in-process plugin API wanted? Assumed **no** for v1. |

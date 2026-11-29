@@ -2,7 +2,7 @@ import logging
 
 import pytest
 
-from photocatalog import config, logging_setup
+from photocatalog import config, logging_setup, providers
 
 
 @pytest.fixture(autouse=True)
@@ -39,3 +39,9 @@ def _restore_logging():
             root.removeHandler(handler)
             handler.close()
     logging_setup._configured = was_configured
+
+
+@pytest.fixture(autouse=True)
+def _no_real_ollama(monkeypatch):
+    """The scan page lists the models of the Ollama on this machine: a test must not ask it."""
+    monkeypatch.setattr(providers, "ollama_models", lambda *a, **k: None)

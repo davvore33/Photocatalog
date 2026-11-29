@@ -1,18 +1,21 @@
+import calendar
 import csv
 import io
 import json
 import logging
 import re
+import signal
 import sqlite3
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from urllib.parse import urlparse
 
 from werkzeug.datastructures import MultiDict
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_file, url_for
 
-from .. import config, db, logging_setup, thumbnails
+from .. import config, db, logging_setup, providers, thumbnails
 from . import i18n, jobs
 
 logger = logging.getLogger(__name__)
@@ -223,7 +226,6 @@ def _filter_options(conn: sqlite3.Connection) -> dict:
                 "WHERE dominant_color_name IS NOT NULL ORDER BY 1"
             )
         ],
-        "all_tags": [r["name"] for r in conn.execute("SELECT name FROM tags ORDER BY name")],
     }
 
 
@@ -251,10 +253,18 @@ def _shortcuts() -> list[tuple[str, Path]]:
     return [(key, p) for key, p in candidates if p.is_dir()]
 
 
+def _stop_server() -> None:
+    """Fallback when nothing better was installed: interrupt the process like Ctrl+C. It does
+    not work when the process was started with SIGINT ignored (a shell's `cmd &`), so
+    `photocatalog serve` replaces it with the server's own `shutdown`."""
+    signal.raise_signal(signal.SIGINT)
+
+
 def create_app(db_path: Path) -> Flask:
     logging_setup.setup_logging()
     app = Flask(__name__)
     app.config["DB_PATH"] = db_path
+    app.config["STOP_SERVER"] = _stop_server  # tests replace it: they must not interrupt pytest
 
     def get_conn() -> sqlite3.Connection:
         if "conn" not in g:
@@ -273,6 +283,11 @@ def create_app(db_path: Path) -> Flask:
             if lang in i18n.TRANSLATIONS:
                 return lang
         return i18n.negotiate(request.headers.get("Accept-Language")) or i18n.DEFAULT_LANG
+
+    @app.template_filter("basename")
+    def basename(path: str) -> str:
+        """The file name of a stored path, whichever separator the catalog's OS used."""
+        return str(path).replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
 
     @app.context_processor
     def inject_i18n():
@@ -308,7 +323,7 @@ def create_app(db_path: Path) -> Flask:
 
         offset = (page - 1) * page_size
         list_sql = (
-            f"SELECT id, dominant_color_hex FROM images WHERE {where} "
+            f"SELECT id, path, dominant_color_hex FROM images WHERE {where} "
             "ORDER BY exif_datetime_original DESC, added_at DESC "
             "LIMIT ? OFFSET ?"
         )
@@ -323,6 +338,8 @@ def create_app(db_path: Path) -> Flask:
             page=page,
             total_pages=total_pages,
             filters=filters,
+            tree=date_tree(conn, filters),
+            filtered=any(v for k, v in filters.items() if k != "tag_mode"),
             back_qs=request.query_string.decode(),
             **_filter_options(conn),
         )
@@ -436,8 +453,124 @@ def create_app(db_path: Path) -> Flask:
             all_href=all_href,
             total=total,
             filters=filters,
+            tree=date_tree(conn, filters),
             **_filter_options(conn),
         )
+
+    def date_tree(conn: sqlite3.Connection, filters_in_view: dict) -> dict:
+        """The left panel: every year with its photo count; the open year shows its months and
+        the open month its days. "Open" and "current" come from the from/to filters, so the tree
+        is the grid's own state, not a second one. Counts follow every filter except the dates
+        (like the calendar), so choosing a day does not empty the tree."""
+        lang = current_lang()
+
+        def tr(key: str, **kw) -> str:
+            return i18n.translate(lang, key, **kw)
+
+        args = MultiDict(
+            (k, v) for k, v in request.args.items(multi=True) if k not in ("from", "to", "nodate", "page", "at")
+        )
+        where, params, filters = _parse_filters(args)
+        base = {
+            k: v
+            for k, v in filters.items()
+            if v not in ("", []) and k not in ("nodate", "from", "to") and not (k == "tag_mode" and not filters["tags"])
+        }
+        cur_from, cur_to = filters_in_view["from"], filters_in_view["to"]
+        nodate_now = bool(filters_in_view["nodate"])
+
+        def link(lo: str, hi: str) -> str:
+            return url_for("index", **{**base, "from": lo, "to": hi})
+
+        month_rows = conn.execute(
+            f"SELECT REPLACE(SUBSTR({_DATE_EXPR}, 1, 7), ':', '-') AS m, COUNT(*) AS n "
+            f"FROM images WHERE {where} AND {_DATE_OK} GROUP BY m HAVING LENGTH(m) = 7 ORDER BY m DESC",
+            params,
+        ).fetchall()
+        open_year = cur_from[:4] if re.match(r"^\d{4}", cur_from) else ""
+        open_month = cur_from[:7] if re.match(r"^\d{4}-\d{2}", cur_from) else ""
+
+        years: dict[str, dict] = {}
+        for row in month_rows:
+            y, m = row["m"][:4], row["m"][5:7]
+            year = years.setdefault(
+                y,
+                {
+                    "label": y,
+                    "count": 0,
+                    "href": link(f"{y}-01-01", f"{y}-12-31"),
+                    "current": cur_from == f"{y}-01-01" and cur_to == f"{y}-12-31",
+                    "open": y == open_year,
+                    "children": [],
+                },
+            )
+            year["count"] += row["n"]
+            last = calendar.monthrange(int(y), int(m))[1] if 1 <= int(m) <= 12 else 28
+            year["children"].append(
+                {
+                    "label": _month_name(tr, int(m)),
+                    "count": row["n"],
+                    "href": link(f"{y}-{m}-01", f"{y}-{m}-{last:02d}"),
+                    "current": cur_from == f"{y}-{m}-01" and cur_to == f"{y}-{m}-{last:02d}",
+                    "open": row["m"] == open_month,
+                    "children": [],
+                }
+            )
+        if open_month:
+            day_rows = conn.execute(
+                f"SELECT REPLACE(SUBSTR({_DATE_EXPR}, 1, 10), ':', '-') AS d, COUNT(*) AS n "
+                f"FROM images WHERE {where} AND {_DATE_OK} "
+                f"AND REPLACE(SUBSTR({_DATE_EXPR}, 1, 7), ':', '-') = ? GROUP BY d ORDER BY d",
+                [*params, open_month],
+            ).fetchall()
+            for year in years.values():
+                for month in year["children"]:
+                    if month["open"]:
+                        month["children"] = [
+                            {
+                                "label": f"{int(r['d'][8:10])} {_month_name(tr, int(r['d'][5:7]), capitalize=False)}",
+                                "count": r["n"],
+                                "href": link(r["d"], r["d"]),
+                                "current": cur_from == r["d"] and cur_to == r["d"],
+                                "children": [],
+                            }
+                            for r in day_rows
+                            if len(r["d"]) == 10
+                        ]
+
+        dated = sum(y["count"] for y in years.values())
+        undated_n = conn.execute(
+            f"SELECT COUNT(*) AS n FROM images WHERE {where} AND NOT {_DATE_OK}", params
+        ).fetchone()["n"]
+        return {
+            "all": {
+                "count": dated + undated_n,
+                "href": url_for("index", **base),
+                "current": not (cur_from or cur_to or nodate_now),
+            },
+            "years": list(years.values()),
+            "undated": {
+                "count": undated_n,
+                "href": url_for("index", **{**base, "nodate": "1"}),
+                "current": nodate_now,
+            }
+            if undated_n
+            else None,
+        }
+
+    @app.route("/api/tags")
+    def tag_suggestions():
+        """Tags matching what the user typed, most used first (the filter panel's tag search).
+        Counts are over the whole catalog, not the current filters: a suggestion must not
+        disappear because another filter is on."""
+        q = request.args.get("q", "").strip()[:80]
+        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        rows = get_conn().execute(
+            "SELECT t.name AS name, COUNT(*) AS n FROM tags t JOIN image_tags it ON it.tag_id = t.id "
+            "WHERE t.name LIKE ? ESCAPE '\\' GROUP BY t.id ORDER BY n DESC, t.name LIMIT 24",
+            (f"%{escaped}%",),
+        ).fetchall()
+        return jsonify([{"name": r["name"], "n": r["n"]} for r in rows])
 
     @app.route("/api/day-counts")
     def day_counts():
@@ -560,9 +693,17 @@ def create_app(db_path: Path) -> Flask:
     def scan_page():
         conn = get_conn()
         raw_path = request.args.get("path", "").strip()
+        last = jobs.last_job()
+        if not raw_path and last:
+            raw_path = last[0]  # come back to the folder of the last scan, not to the home folder
         browse_path = Path(raw_path).expanduser() if raw_path else Path.home()
         if not browse_path.is_dir():
             browse_path = Path.home()
+
+        # The model picker: what Ollama has pulled, the model of the last scan (or the one asked
+        # for in the link) selected, else the default. None = Ollama did not answer.
+        wanted = request.args.get("model", "").strip() or (last[1] if last else "") or jobs.default_model()
+        models = providers.ollama_models() if config.PROVIDER_KIND == "ollama" else None
 
         entries, list_error = _list_subdirs(browse_path)
 
@@ -574,7 +715,10 @@ def create_app(db_path: Path) -> Flask:
             entries=entries,
             list_error=list_error,
             shortcuts=_shortcuts(),
-            default_model=jobs.default_model(),
+            default_model=wanted,
+            models=models,
+            ollama_url=config.OLLAMA_URL,
+            provider_is_ollama=config.PROVIDER_KIND == "ollama",
             error=request.args.get("error"),
             model_stats=db.model_speed_stats(conn),
         )
@@ -584,17 +728,24 @@ def create_app(db_path: Path) -> Flask:
         folder_str = request.form.get("folder", "").strip()
         model = request.form.get("model", "").strip() or jobs.default_model()
         folder = Path(folder_str).expanduser()
+        wants_json = request.accept_mimetypes.best == "application/json"  # the Activity panel
+
+        def refuse(code: str, status: int):
+            if wants_json:
+                return jsonify(started=False, error=code), status
+            return redirect(url_for("scan_page", path=folder_str, error=code))
 
         if not folder.is_dir():
-            return redirect(url_for("scan_page", path=folder_str, error="notfound"))
-
+            return refuse("notfound", 400)
         try:
             started = jobs.start_scan(app.config["DB_PATH"], folder, model)
         except jobs.NeedsTerminal:
-            return redirect(url_for("scan_page", path=folder_str, error="remote"))
+            return refuse("remote", 400)
         if not started:
-            return redirect(url_for("scan_page", path=folder_str, error="busy"))
+            return refuse("busy", 409)
 
+        if wants_json:
+            return jsonify(started=True, error=None)
         return redirect(url_for("scan_page", path=folder_str))
 
     @app.route("/scan/status")
@@ -603,8 +754,25 @@ def create_app(db_path: Path) -> Flask:
 
     @app.route("/scan/stop", methods=["POST"])
     def scan_stop():
-        jobs.request_stop()
+        stopped = jobs.request_stop()
+        if request.accept_mimetypes.best == "application/json":
+            return jsonify(stopped=stopped)
         return redirect(url_for("scan_page", path=request.form.get("folder", "")))
+
+    @app.route("/quit", methods=["POST"])
+    def quit_viewer():
+        """Stop the viewer (the only other way is to kill the process). Like /open, it acts on
+        the machine running the server, so only that machine may ask; the Origin check above
+        keeps a web page from asking on the user's behalf. A running scan is stopped: photos
+        already saved stay, the one being tagged stays pending."""
+        if request.remote_addr not in _LOOPBACK_ADDRS:
+            abort(403)
+        scan_was_running = jobs.request_stop()
+        logger.info("viewer stop requested (scan running: %s)", scan_was_running)
+        threading.Timer(0.5, app.config["STOP_SERVER"]).start()
+        if request.accept_mimetypes.best == "application/json":
+            return jsonify(stopped=True, app="photocatalog", scan_stopped=scan_was_running)
+        return render_template("stopped.html", scan_stopped=scan_was_running)
 
     @app.route("/open/<int:image_id>", methods=["POST"])
     def open_original(image_id: int):

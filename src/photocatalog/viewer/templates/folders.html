@@ -1,23 +1,17 @@
-{% extends "base.html" %}
+{% extends "library.html" %}
 {% block title %}Photocatalog · {{ t('nav.folders') }}{% endblock %}
-{% block content %}
+{% set endpoint = 'folders' %}
+{% set extra = ({'at': at} if at else {}) %}
+{% set reset_url = url_for('folders') %}
 
-{% with endpoint='folders', extra=({'at': at} if at else {}), reset_url=url_for('folders') %}
-  {% include "_filters.html" %}
-{% endwith %}
-
-<nav class="crumbs">
+{% block main %}
+<h1 class="sr-only">{{ t('nav.folders') }}</h1>
+<nav class="crumbs" aria-label="{{ t('a11y.breadcrumb') }}">
   {% for label, href in crumbs %}
-    {% if not loop.first %}<span class="sep">›</span>{% endif %}
-    {% if href %}<a href="{{ href }}">{{ label }}</a>{% else %}<span class="current">{{ label }}</span>{% endif %}
+    {% if not loop.first %}<span class="sep" aria-hidden="true">›</span>{% endif %}
+    {% if href %}<a href="{{ href }}">{{ label }}</a>{% else %}<span class="current" aria-current="page">{{ label }}</span>{% endif %}
   {% endfor %}
 </nav>
-
-<p class="result-count">
-  {{ t('index.result_count', n=total) }}
-  · <a class="folders-link" href="{{ all_href }}">{{ t('folders.show_all') }}</a>
-  {% if guessed %}· <a class="folders-link" href="{{ guessed.href }}">{{ t('folders.guessed_link', n=guessed.n) }}</a>{% endif %}
-</p>
 
 <div class="folder-grid">
   {% for folder in folders + ([undated] if undated else []) %}
@@ -29,8 +23,15 @@
       </span>
     </a>
   {% else %}
-    <p>{{ t('folders.empty') }}</p>
+    <div class="empty-state"><p class="empty-title">{{ t('folders.empty') }}</p><p><a href="{{ url_for('folders') }}">{{ t('index.reset') }}</a></p></div>
   {% endfor %}
 </div>
+{% endblock %}
 
+{% block statusbar %}
+  <span class="status-count">{{ t('index.result_count', n=total) }}</span>
+  <span class="status-tools">
+    <a class="folders-link" href="{{ all_href }}">{{ t('folders.show_all') }}</a>
+    {% if guessed %}<a class="folders-link" href="{{ guessed.href }}">{{ t('folders.guessed_link', n=guessed.n) }}</a>{% endif %}
+  </span>
 {% endblock %}

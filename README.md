@@ -33,6 +33,7 @@ ollama pull qwen3-vl:8b       # default vision model
 ```bash
 photocatalog scan ~/Pictures/Vacation     # scan a folder and update the catalog
 photocatalog serve                         # start the viewer at http://127.0.0.1:8765
+photocatalog stop                          # stop it (or press "Stop viewer" in the page)
 photocatalog stats                         # catalog statistics
 photocatalog prune                         # remove entries for files that no longer exist (backs up first)
 photocatalog compact                       # strip unused EXIF blobs from older entries and shrink the DB (backs up first)
@@ -40,13 +41,13 @@ photocatalog tags consolidate [--apply]    # merge plural/synonym/spelling varia
 photocatalog tags merge a b --into c       # fold specific tags into one
 ```
 
-`serve` logs each step (opening the catalog, starting, then `READY … open http://127.0.0.1:8765/`) and refuses to start, with an explanation, if its port is already taken. The default port is 8765, not 5000: on macOS the AirPlay Receiver owns 5000 and answers `403 Forbidden` on IPv6, so `http://localhost:5000` fails even while this server runs on `127.0.0.1`. The viewer has no login and exposes your photo paths, so it only listens on this computer: `--host` accepts `127.0.0.1`, `::1` or `localhost` and refuses anything else.
+`serve` logs each step (opening the catalog, starting, then `READY … open http://127.0.0.1:8765/`) and refuses to start, with an explanation, if its port is already taken. The default port is 8765, not 5000: on macOS the AirPlay Receiver owns 5000 and answers `403 Forbidden` on IPv6, so `http://localhost:5000` fails even while this server runs on `127.0.0.1`. **Stopping it:** press **Stop viewer** at the top of any page, run `photocatalog stop` (`--port` if you changed it), or press Ctrl+C in the terminal that runs it. If a browser-started scan is running it is stopped too (the page asks first): photos already analyzed are saved, the one being tagged stays pending. Both only work on this computer. A viewer started before this existed has no stop command: end that one by its process. The viewer has no login and exposes your photo paths, so it only listens on this computer: `--host` accepts `127.0.0.1`, `::1` or `localhost` and refuses anything else.
 
 The catalog, thumbnails and logs live outside the repository, in your data folder (see [Settings](#settings)). Scanning is incremental and resumable: re-running `scan` on the same folder skips unchanged files and resumes tagging where it left off. Moved or renamed files keep their tags (a disk remounted under another name, e.g. `Untitled 1`, is recognized by name/size/date without re-reading every file), identical copies of a file are cataloged separately (reusing the original's tags instead of re-tagging), and a corrupt image is skipped with a warning instead of aborting the scan. If Ollama is unreachable or the model isn't pulled, tagging stops right away and the remaining images stay pending (they are *not* marked as errors). `scan --prune` only removes entries under the scanned folder; use `photocatalog prune` to check the whole catalog.
 
 ### Scanning from the browser
 
-The viewer has a **"+ Scansiona"** page (`/scan`) with a folder browser (shortcuts for Home/Desktop/Pictures/Documents/`/Volumes`, plus a path field) to pick a folder and start a scan without touching the terminal. The scan runs in a background thread on the server and the page polls live progress (files seen, tagged, errors) until it's done — no need to keep the tab open, `photocatalog stats` or a refresh of `/scan` will show the same status. Only one scan runs at a time, and a **"Ferma lo scan in corso"** button appears while it's running to cancel it (it stops at the next file boundary, so it can take a while if it's mid-tag — up to the vision request timeout). Starting a scan on a very shallow path (like `/` or `/Users`) asks for confirmation first, since that could mean walking the entire disk.
+The viewer has a **"+ Scansiona"** page (`/scan`) with a folder browser (shortcuts for Home/Desktop/Pictures/Documents/`/Volumes`, plus a path field) to pick a folder and start a scan without touching the terminal. The model is chosen from a list of what your Ollama has pulled (models that cannot read images are set apart); if the default is not pulled, or Ollama does not answer, the page says so and how to fix it, and the model name can still be typed. The page opens on the folder and model of your last scan. The scan runs in a background thread on the server and the page polls live progress (files seen, tagged, errors) until it's done — no need to keep the tab open, `photocatalog stats` or a refresh of `/scan` will show the same status. Only one scan runs at a time, and a **"Ferma lo scan in corso"** button appears while it's running to cancel it (it stops at the next file boundary, so it can take a while if it's mid-tag — up to the vision request timeout). Starting a scan on a very shallow path (like `/` or `/Users`) asks for confirmation first, since that could mean walking the entire disk.
 
 ### macOS launcher app
 
@@ -59,9 +60,9 @@ scripts/build_macos_app.sh "$HOME/Applications"   # or any writable destination
 
 The app starts `photocatalog serve` on the default catalog if it isn't already running, then opens `http://127.0.0.1:8765` in your default browser. It has no window of its own (`LSUIElement`), so it just launches and gets out of the way.
 
-### Always-visible scan status
+### Activity: the scan in progress, from any page
 
-Whenever a scan is running (started from the browser), a small badge appears at the top-right of **every** page — not just `/scan` — showing the current phase (scanning/tagging/stopping) and folder. Clicking it jumps straight to `/scan`, where the progress panel and the stop button are. A CLI-triggered `scan` isn't tracked by this badge (it's a separate process from the web server), only scans started from the browser are.
+The **Activity** button at the top-right of every page opens a panel over whatever you are looking at (the catalog, a photo, the folders): the folder, the model, the phase and the counts of the scan running now, or of the last one this session, with **Stop** while it runs. After a stop, an error or the end, the panel offers **Resume** / **Scan again** (same folder, same model, one click) and a link that opens the scan page on that folder and model. While a scan runs the button itself shows the phase and the time. A CLI-triggered `scan` is a separate process and is not tracked here; only scans started from the browser are. The last scan is remembered until the viewer is stopped.
 
 ### Opening the original
 
@@ -150,19 +151,23 @@ Continue? [y/N]
 
 The speed is measured on this machine with this provider (the median of the 3, so a model loading into memory does not inflate it); the cost is the tokens the service reports times the price you entered, and it says "unknown" if you entered none. When it finishes it prints the real time next to the estimate. With a remote service it first asks before the first 3 photos leave (which service, how many), and again once it knows the cost; in a script, a local model starts without asking and a remote service needs `--yes`, even for a run of two photos. Photos that your `exclude` patterns leave out are never tagged, even if they were catalogued before. The `requests_per_minute` limit also bounds the time shown. Tagging started from the browser is refused for a remote service until the browser has this screen: use the terminal.
 
-### Multi-tag filtering and CSV export
+### The library view: filters, tags and CSV export
 
-The tag filter is a multi-select (⌘/Ctrl-click to pick several) with an **AND / OR** toggle: AND requires every selected tag on the image, OR requires at least one. Selected tags also show as removable pills. Opening a photo and clicking "Back to catalog" now returns to that exact filtered/paginated view instead of resetting it.
+The viewer is laid out like a photo library: the catalog by time on the left (years, with the open year's months and the open month's days, each with its count, following the other filters), the photos in the middle, the filters on the right in sections that fold, and a bar under the photos with the count, the pages, a thumbnail-size slider (remembered by the browser) and the CSV export. Tags are picked in a search box (type, see the matching tags with how many photos each has, choose one); an **AND / OR** toggle says whether every chosen tag is required or at least one. Chosen tags show as removable pills above the photos. Opening a photo and clicking "Back to catalog" now returns to that exact filtered/paginated view instead of resetting it.
 
-The **from / to** fields open popup calendars: every day that has photos carries a dot whose intensity grows (on a log scale) with how many there are, under the other filters currently applied. Click a day to fill the field, **Clear** to empty it, Esc to close; typing a date or a month (`2024-03`) still works.
+The **from / to** fields open popup calendars: every day that has photos carries a dot whose intensity grows (on a log scale) with how many there are, under the other filters currently applied. Click a day to fill the field, **Clear** to empty it; from the keyboard, the arrow keys move between days, Enter picks one and Esc closes the calendar and returns to the field; typing a date or a month (`2024-03`) still works.
 
 An **orientation** filter (landscape / portrait / square) uses the photo as *displayed*: the stored width/height are the raw pixels (the sensor, for RAW), so the EXIF Orientation tag is applied (a camera held vertically stores landscape pixels). Catalogs from older versions get the new column filled automatically on first open, from data already stored, without touching the files.
 
-The **⬇ Export CSV** button downloads every image matching the *current filters* (not just the visible page) as a CSV: filename, path, dimensions, format, size, camera/lens/date/GPS from EXIF, dominant color, tags, and the full raw EXIF JSON.
+The **Export CSV** button in the bar under the photos downloads every image matching the *current filters* (not just the visible page) as a CSV: filename, path, dimensions, format, size, camera/lens/date/GPS from EXIF, dominant color, tags, and the full raw EXIF JSON.
+
+### Keyboard, screen readers, light and dark
+
+The viewer aims at WCAG 2.2 level AA. Every page works from the keyboard alone: the first Tab offers "Skip to content", "Skip to photos" and "Skip to filters", the focus is always visible, every control and every photo link has a name a screen reader can read, and errors say what happened and what to do, with the technical detail folded away. It follows the system's light or dark setting and stops animating if the system asks for less motion. Automated checks run on every page in both languages (structure, names, contrast); **not yet done:** a pass with a real screen reader and a test with people who did not write it. Findings and the checklist are in [docs/ux-review.md](docs/ux-review.md).
 
 ### Browsing by folders
 
-The **Folders** page (`/folders`, linked in the header and from the grid's "Browse by folders") shows the catalog as folders by time: years, then months, then days, each a card with a cover photo and its count, and a breadcrumb (`Folders › 2024 › March 2024`) to climb back. A day opens the usual grid filtered on that day; every level also has "View all as grid". The same filter bar sits on top, so camera, orientation, color, tags and search narrow which folders exist and their counts. This turns a filtered grid of hundreds of pages into a few dozen folders.
+The **Folders** page (`/folders`, linked in the header and from the grid's "Browse by folders") shows the catalog as folders by time: years, then months, then days, each a card with a cover photo and its count, and a breadcrumb (`Folders › 2024 › March 2024`) to climb back. A day opens the usual grid filtered on that day; every level also has "View all as grid". The same filters sit on the right, so camera, orientation, color, tags and search narrow which folders exist and their counts. This turns a filtered grid of hundreds of pages into a few dozen folders.
 
 Photos whose EXIF has no usable date are not lost: they sit in a **No date** folder at the top level, which opens the grid with a removable "No date" filter (`?nodate=1`, also honored by the CSV export). The grouping is by time only for now; the page is built so other groupings (e.g. by tag clusters) can be added next to it.
 

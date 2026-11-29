@@ -1,0 +1,32 @@
+{# The left panel: the catalog by time. `tree` comes from app.date_tree. #}
+{% macro node(n, level) %}
+  <li>
+    <a class="tree-link level-{{ level }}" href="{{ n.href }}" {% if n.current %}aria-current="page"{% endif %}>
+      <span class="tree-label">{{ n.label }}</span>
+      <span class="tree-count">{{ n.count }}</span>
+    </a>
+    {% if n.open and n.children %}
+      <ul>{% for c in n.children %}{{ node(c, level + 1) }}{% endfor %}</ul>
+    {% endif %}
+  </li>
+{% endmacro %}
+<h2 class="panel-title">{{ t('lib.dates') }}</h2>
+<nav aria-label="{{ t('lib.dates') }}">
+  <ul class="tree">
+    <li>
+      <a class="tree-link level-0" href="{{ tree.all.href }}" {% if tree.all.current %}aria-current="page"{% endif %}>
+        <span class="tree-label">{{ t('lib.all_photos') }}</span>
+        <span class="tree-count">{{ tree.all.count }}</span>
+      </a>
+    </li>
+    {% for year in tree.years %}{{ node(year, 0) }}{% endfor %}
+    {% if tree.undated %}
+      <li>
+        <a class="tree-link level-0" href="{{ tree.undated.href }}" {% if tree.undated.current %}aria-current="page"{% endif %}>
+          <span class="tree-label">{{ t('folders.undated') }}</span>
+          <span class="tree-count">{{ tree.undated.count }}</span>
+        </a>
+      </li>
+    {% endif %}
+  </ul>
+</nav>

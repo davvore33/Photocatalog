@@ -6,18 +6,31 @@
   <title>{% block title %}Photocatalog{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
+  <a class="skip-link" href="#main">{{ t('a11y.skip_to_content') }}</a>
+  {% block skip_links %}{% endblock %}
   <header class="site-header">
-    <a class="logo" href="{{ url_for('index') }}">📷 Photocatalog</a>
-    <a class="nav-link" href="{{ url_for('folders') }}">{{ t('nav.folders') }}</a>
-    <a class="nav-link" href="{{ url_for('scan_page') }}">{{ t('nav.scan') }}</a>
+    <a class="logo" href="{{ url_for('index') }}"><span aria-hidden="true">📷</span> Photocatalog</a>
+    <nav class="site-nav" aria-label="{{ t('a11y.main_nav') }}">
+      <a class="nav-link" href="{{ url_for('folders') }}" {% if request.endpoint == 'folders' %}aria-current="page"{% endif %}>{{ t('nav.folders') }}</a>
+      <a class="nav-link" href="{{ url_for('scan_page') }}" {% if request.endpoint == 'scan_page' %}aria-current="page"{% endif %}>{{ t('nav.scan') }}</a>
+    </nav>
     <div class="header-right">
-      <a class="scan-status-badge" id="global-scan-badge" href="{{ url_for('scan_page') }}" hidden>
-        <span class="dot"></span><span id="global-scan-text"></span>
-      </a>
-      <div class="lang-toggle">
-        <a href="{{ url_for('set_lang', code='it', next=request.full_path) }}" class="{{ 'active' if current_lang == 'it' }}">IT</a>
-        <a href="{{ url_for('set_lang', code='en', next=request.full_path) }}" class="{{ 'active' if current_lang == 'en' }}">EN</a>
+      <div class="activity">
+        <button type="button" class="activity-button" id="activity-button" aria-expanded="false" aria-controls="activity-panel">
+          <span class="dot" id="activity-dot" aria-hidden="true" hidden></span>
+          <span id="activity-label">{{ t('activity.button') }}</span>
+        </button>
+        <div class="activity-panel" id="activity-panel" role="region" aria-label="{{ t('activity.title') }}" hidden>
+          <div id="activity-body"></div>
+        </div>
+      </div>
+      <form class="quit-form" method="post" action="{{ url_for('quit_viewer') }}" id="quit-form">
+        <button type="submit" class="quit-button">{{ t('nav.quit') }}</button>
+      </form>
+      <div class="lang-toggle" role="group" aria-label="{{ t('a11y.language') }}">
+        <a href="{{ url_for('set_lang', code='it', next=request.full_path) }}" lang="it" hreflang="it" {% if current_lang == 'it' %}class="active" aria-current="true"{% endif %}>IT</a>
+        <a href="{{ url_for('set_lang', code='en', next=request.full_path) }}" lang="en" hreflang="en" {% if current_lang == 'en' %}class="active" aria-current="true"{% endif %}>EN</a>
       </div>
     </div>
   </header>
@@ -41,6 +54,26 @@
       count_tag_errors: {{ t('scan.counts_tag_errors') | tojson }},
       elapsed_label: {{ t('scan.elapsed_label') | tojson }},
       avg_speed_label: {{ t('scan.avg_speed_label') | tojson }},
+      act_idle: {{ t('activity.idle') | tojson }},
+      act_start: {{ t('activity.start') | tojson }},
+      act_stop: {{ t('activity.stop') | tojson }},
+      act_stopping: {{ t('activity.stopping') | tojson }},
+      act_resume: {{ t('activity.resume') | tojson }},
+      act_again: {{ t('activity.again') | tojson }},
+      act_open_scan: {{ t('activity.open_scan') | tojson }},
+      act_model: {{ t('activity.model') | tojson }},
+      act_button: {{ t('activity.button') | tojson }},
+      act_unreachable: {{ t('activity.unreachable') | tojson }},
+      err_notfound: {{ t('scan.error_notfound') | tojson }},
+      err_remote: {{ t('scan.error_remote') | tojson }},
+      err_busy: {{ t('scan.error_busy') | tojson }},
+      scan_page_url: {{ url_for('scan_page') | tojson }},
+      scan_start_url: {{ url_for('scan_start') | tojson }},
+      scan_stop_url: {{ url_for('scan_stop') | tojson }},
+      scan_failed: {{ t('scan.failed') | tojson }},
+      scan_failed_action: {{ t('scan.failed_action') | tojson }},
+      details: {{ t('notice.details') | tojson }},
+      quit_confirm_scan: {{ t('quit.confirm_scan') | tojson }},
       confirm_risky: {{ t('scan.confirm_risky') | tojson }},
       catalog_url: {{ url_for('index') | tojson }},
       scan_status_url: {{ url_for('scan_status') | tojson }},
@@ -67,31 +100,16 @@
       }[status.phase] || status.phase;
     }
 
-    async function pollGlobalScanStatus() {
-      try {
-        const res = await fetch(T.scan_status_url);
-        const data = await res.json();
-        const badge = document.getElementById('global-scan-badge');
-        const text = document.getElementById('global-scan-text');
-        if (data.status === 'running') {
-          badge.hidden = false;
-          let label = phaseLabel(data);
-          if (data.elapsed_seconds !== null && data.elapsed_seconds !== undefined) {
-            label += ' · ' + data.elapsed_seconds.toFixed(0) + 's';
-          }
-          text.textContent = label;
-        } else {
-          badge.hidden = true;
-        }
-      } catch (e) {
-        // network hiccup, ignore and retry on next tick
+    document.getElementById('quit-form').addEventListener('submit', (event) => {
+      // set by activity.js while a browser-started scan runs
+      if (window.photocatalogScanRunning && !confirm(T.quit_confirm_scan)) {
+        event.preventDefault();
       }
-    }
-    pollGlobalScanStatus();
-    setInterval(pollGlobalScanStatus, 3000);
+    });
   </script>
+  <script src="{{ url_for('static', filename='activity.js') }}"></script>
 
-  <main>
+  <main id="main" tabindex="-1">
     {% block content %}{% endblock %}
   </main>
 </body>

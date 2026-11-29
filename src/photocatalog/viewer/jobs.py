@@ -136,5 +136,13 @@ def request_stop() -> bool:
     return True
 
 
+def last_job() -> tuple[str, str] | None:
+    """(folder, model) of the scan this session ran last, running or finished; None before any."""
+    with _lock:
+        if _state["folder"] is None:
+            return None
+        return _state["folder"], _state["model"]
+
+
 def default_model() -> str:
     return config.DEFAULT_VISION_MODEL
