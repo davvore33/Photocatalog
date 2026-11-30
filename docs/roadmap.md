@@ -91,6 +91,7 @@ Goal: before Phase 3 builds new screens (first-run setup, error messages, mainte
 | Empty states and first impressions | new | S | Empty catalog, no results for a filter, scan running, photos not tagged yet. These are also the entry point of Phase 3's first-run flow. |
 | Window sizes and density | new | S | Small laptop to large monitor, narrow windows, how many photos per row, large originals. |
 | Text in both languages | FR-15 | S | Longer Italian strings do not break layouts; dates and numbers follow the language. |
+| Remove and edit a photo from the viewer | FR-33, FR-34 | M | Added at the author's request, with INV-2 relaxed behind a profile switch (D-18). Done: remove from the catalog, file to the Trash, date and tags written into a JPEG with a review page, Host check on POSTs. The people test should include one of these tasks. |
 
 **Exit:** findings written down with severity and every high one fixed; a keyboard-only walkthrough and an automated accessibility check pass on each screen; a first-time person completes the four core tasks without help; the visual system and the message pattern are documented in `CLAUDE.md` so Phase 3 reuses them.
 

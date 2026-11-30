@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ t('files.confirm_title') }} - Photocatalog{% endblock %}
+{% block content %}
+{% from "_notice.html" import notice with context %}
+<h1>{{ t('files.confirm_title') }}</h1>
+<p>{{ t('files.confirm_intro', name=filename) }}</p>
+
+<table class="diff-table">
+  <caption class="sr-only">{{ t('files.confirm_title') }}</caption>
+  <thead>
+    <tr><th scope="col">{{ t('files.col_what') }}</th><th scope="col">{{ t('files.col_now') }}</th><th scope="col">{{ t('files.col_after') }}</th></tr>
+  </thead>
+  <tbody>
+    {% if plan.date_new %}
+    <tr>
+      <th scope="row">{{ t('files.date_label') }}</th>
+      <td>{{ plan.date_old or t('files.date_none') }}</td>
+      <td>{{ plan.date_new_display }}</td>
+    </tr>
+    {% endif %}
+    {% if plan.tags_new is not none %}
+    <tr>
+      <th scope="row">{{ t('files.tags_label') }}</th>
+      <td>{{ plan.tags_old | join(', ') or t('files.tags_none') }}</td>
+      <td>{{ plan.tags_new | join(', ') or t('files.tags_none') }}</td>
+    </tr>
+    {% endif %}
+  </tbody>
+</table>
+{% if added %}<p>{{ t('files.tags_added', tags=added | join(', ')) }}</p>{% endif %}
+{% if removed %}<p>{{ t('files.tags_removed', tags=removed | join(', ')) }}</p>{% endif %}
+{% if plan.keywords_in_file %}
+  {{ notice('warning', t('files.file_keywords', tags=plan.keywords_in_file | join(', '))) }}
+{% endif %}
+{{ notice('warning', t('files.edit_warning')) }}
+
+<form method="post" action="{{ url_for('edit_photo', image_id=image.id) }}" class="manage-form">
+  <input type="hidden" name="back" value="{{ back_qs }}">
+  <input type="hidden" name="date" value="{{ values.date }}">
+  <input type="hidden" name="tags" value="{{ values.tags }}">
+  <p class="form-actions">
+    <button type="submit" name="confirm" value="1" class="primary">{{ t('files.confirm_button') }}</button>
+    <button type="submit" name="action" value="back">{{ t('files.back_button') }}</button>
+  </p>
+</form>
+{% endblock %}

@@ -334,6 +334,28 @@ def cmd_prune(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_removed(args: argparse.Namespace) -> int:
+    """The photos taken out of the catalog on purpose (files kept): list them, or let scans see them again."""
+    db_path = Path(args.db).expanduser()
+    if not db_path.exists():
+        print(f"error: {db_path} does not exist", file=sys.stderr)
+        return 1
+    with db.open_db(db_path) as conn:
+        if args.release_all or args.release:
+            n = db.forget_removed(conn, None if args.release_all else str(Path(args.release).expanduser().resolve()))
+            print(f"{n} path(s) released: the next scan adds them back." if n else "No such path in the list.")
+            return 0
+        rows = db.removed_paths(conn)
+    if not rows:
+        print("No photo was taken out of the catalog with its file kept.")
+        return 0
+    print(f"{len(rows)} photo(s) taken out of the catalog; scans skip them:")
+    for row in rows:
+        print(f"  {row['path']}  ({row['removed_at'][:10]})")
+    print("To bring one back: photocatalog removed --release PATH (or --release-all), then scan again.")
+    return 0
+
+
 def cmd_compact(args: argparse.Namespace) -> int:
     db_path = Path(args.db).expanduser()
     if not db_path.exists():
@@ -536,6 +558,14 @@ def build_parser() -> argparse.ArgumentParser:
     prune_p.add_argument("--db", default=str(config.DEFAULT_DB_PATH))
     prune_p.add_argument("--yes", action="store_true", help="Skip confirmation")
     prune_p.set_defaults(func=cmd_prune)
+
+    removed_p = subparsers.add_parser(
+        "removed", help="List the photos you took out of the catalog (files kept), or let scans see them again"
+    )
+    removed_p.add_argument("--db", default=str(config.DEFAULT_DB_PATH))
+    removed_p.add_argument("--release", metavar="PATH", help="let scans see this file again")
+    removed_p.add_argument("--release-all", action="store_true", help="let scans see all of them again")
+    removed_p.set_defaults(func=cmd_removed)
 
     compact_p = subparsers.add_parser(
         "compact",

@@ -37,6 +37,7 @@ photocatalog stop                         # lo ferma (o premi «Ferma il viewer�
 photocatalog stats                        # statistiche sul catalogo
 photocatalog prune                        # rimuove le voci di file non più esistenti (prima fa il backup)
 photocatalog compact                      # toglie i blob EXIF inutili dalle voci vecchie e riduce il DB (prima fa il backup)
+photocatalog removed [--release PERCORSO] # foto tolte dal catalogo con il file lasciato; le fa rivedere a uno scan
 photocatalog tags consolidate [--apply]   # unisce varianti di plurale/sinonimi/grafia dei tag (di default simula soltanto)
 photocatalog tags merge a b --into c      # unisce tag specifici in uno solo
 ```
@@ -70,6 +71,23 @@ Il pulsante **Attività** in alto a destra su ogni pagina apre un pannello sopra
 
 La pagina di dettaglio ha i pulsanti **Apri** (l'app predefinita del file, es. Anteprima o Lightroom per i RAW) e **Mostra nel Finder**. Agiscono sulla macchina che esegue il viewer, quindi rispondono solo a richieste da quella macchina.
 
+### Rimuovere e modificare una foto
+
+La pagina di dettaglio ha una sezione **Gestisci**.
+
+- **Rimuovi dal catalogo** toglie la foto dal catalogo e lascia il file com'è. Le scansioni successive saltano quel percorso, quindi non torna; `photocatalog removed` elenca queste foto e `photocatalog removed --release PERCORSO` (o `--release-all`) le fa rivedere alle scansioni. È sempre disponibile.
+- **Sposta il file nel cestino** mette l'originale nel cestino del sistema (da lì lo puoi recuperare) e toglie la foto dal catalogo. Non cancella mai per sempre: se il cestino non è disponibile (alcuni dischi di rete non ce l'hanno) non succede niente.
+- **Modifica data e tag** scrive la data di scatto (EXIF) e i tag (come parole chiave XMP) nel JPEG *e* nel catalogo insieme. Prima vedi il prima e il dopo e confermi. L'immagine non viene mai ricodificata: cambia solo l'intestazione davanti ai dati dell'immagine, e il file nuovo viene controllato prima di sostituire il vecchio. RAW, HEIC e altri formati vengono rifiutati; e anche un JPEG i cui metadati non si possono riscrivere senza rischi (la pagina dice perché). Le parole chiave che il file aveva già vengono sostituite dai tag che hai scritto. Non c'è un annulla: si modificano di nuovo i valori. Le etichette e i tag del Finder sul file non vengono mantenuti.
+
+Le ultime due cambiano i tuoi file, quindi sono **spente finché non le accendi** nel file delle impostazioni:
+
+```toml
+[files]
+allow_changes = true
+```
+
+Il viewer accetta queste richieste solo dalla macchina su cui gira, e solo se la pagina è stata raggiunta come `localhost` o `127.0.0.1`. Uno scan, il tagging e gli altri comandi non modificano mai i tuoi file.
+
 ### Tenere piccolo il vocabolario dei tag
 
 Il modello descrive le cose in modo diverso da foto a foto, quindi uno stesso concetto finisce in tanti tag (`banner` / `banners`, `street_lamp` / `street lamp`, `raised arm` / `arm raised`). `photocatalog tags consolidate` mostra cosa unirebbe e `--apply` lo fa (dopo aver salvato il catalogo accanto come `catalog.db.bak-<data>`): varianti di grafia/underscore, plurali il cui singolare esiste già (`glasses` volutamente non viene unito a `glass`; solo inglese, quindi saltato se la lingua dei tag non lo è), le stesse parole in ordine diverso, i sinonimi che hai elencato in `[tags.aliases]` nel file delle impostazioni (nessuno di default; [`examples/profile-author.toml`](examples/profile-author.toml) contiene la lista di un fotografo, es. `demonstration` → `protest`) e scarti come JSON sfuggito o numeri isolati. Ogni unione viene ricordata in `tag_aliases`, così le scansioni successive usano gli stessi nomi. Su un catalogo reale di 14k foto ha ridotto 4073 tag a 3555.
@@ -98,6 +116,11 @@ language = "English"       # la lingua dei tag
 # Cartelle e file che lo scan salta: un nome vale a qualsiasi profondità, un percorso con "/" parte dalla
 # cartella scansionata, "*" e "?" sono jolly, le maiuscole non contano. `scan --exclude PATTERN` ne aggiunge.
 # exclude = ["@eaDir", "#recycle", "Exports/web", "*.tmp"]
+
+[files]
+# Il viewer può spostare nel cestino il file di una foto e scrivere data e tag in un JPEG, solo se lo accendi
+# (vedi «Rimuovere e modificare una foto»). Spento di default.
+# allow_changes = true
 
 [tags.aliases]             # sinonimi per `tags consolidate`
 "street lamp" = "lamp"
@@ -213,3 +236,5 @@ pytest
 ## Sviluppi futuri
 
 - Esportazione dei tag come keyword IPTC/XMP (via `exiftool`) per l'importazione in Adobe Lightroom.
+- Selezionare più foto nella griglia (una casella su ognuna) e agire sull'insieme scelto: esportare in CSV solo quelle, rimuoverle dal catalogo in blocco. Farlo ai *file* in blocco richiederebbe prima un backup e una conferma più forte della regola «una foto alla volta» di INV-2 (vedi D-18).
+- Cliccare il colore dominante di una foto per filtrare la griglia su quel colore (la griglia mostrava quel colore come un pallino su ogni foto, che non faceva niente; è stato tolto).

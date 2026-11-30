@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}{{ t('files.error_title') if kind == 'error' else t('files.done_title') }} - Photocatalog{% endblock %}
+{% block content %}
+{% from "_notice.html" import notice with context %}
+<h1>{{ t('files.error_title') if kind == 'error' else t('files.done_title') }}</h1>
+{{ notice(kind, what, action=action, detail=detail) }}
+<p class="form-actions">
+  {% if image %}<a class="back" href="{{ url_for('image_detail', image_id=image.id, back=back_qs) }}">{{ t('detail.back_to_photo') }}</a>{% endif %}
+  <a class="back" href="{{ url_for('index') }}{{ '?' + back_qs if back_qs else '' }}">{{ t('files.back_to_photos') }}</a>
+</p>
+{% endblock %}

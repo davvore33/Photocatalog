@@ -16,6 +16,7 @@ dependencies = [
     "rawpy>=0.19",
     "tomli>=2; python_version < '3.11'",
     "keyring>=24",
+    "send2trash>=1.8",
 ]
 
 [project.optional-dependencies]

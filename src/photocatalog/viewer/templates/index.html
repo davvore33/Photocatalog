@@ -10,7 +10,6 @@
   {% for image in images %}
     <a class="card" href="{{ url_for('image_detail', image_id=image.id, back=back_qs) }}" aria-label="{{ image.path | basename }}">
       <img loading="lazy" src="{{ url_for('thumb', image_id=image.id) }}" alt="">
-      <span class="swatch" aria-hidden="true" style="background-color: {{ image.dominant_color_hex or '#ccc' }};"></span>
     </a>
   {% endfor %}
 </div>

@@ -15,12 +15,21 @@ from urllib.parse import urlparse
 from werkzeug.datastructures import MultiDict
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_file, url_for
 
-from .. import config, db, logging_setup, providers, thumbnails
+from .. import config, db, filemods, logging_setup, photoedit, providers, thumbnails
+from ..filemods import FileChangeError
 from . import i18n, jobs
 
 logger = logging.getLogger(__name__)
 
 _LOOPBACK_ADDRS = {"127.0.0.1", "::1"}
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+# What a refused or failed file action can say (files.err.<code> and files.err.<code>.action).
+FILE_ERROR_CODES = (
+    "disabled", "file_missing", "unsupported_format", "bad_date", "bad_tags", "too_many_tags",
+    "nothing_to_change", "unsafe_exif", "unsafe_xmp", "too_large", "read_only", "write_failed",
+    "verify_failed", "linked_file", "trash_failed", "no_trash", "reread_failed", "scan_running", "bad_request",
+)
 
 ORIENTATIONS = ("landscape", "portrait", "square")
 
@@ -302,6 +311,12 @@ def create_app(db_path: Path) -> Flask:
             origin = request.headers.get("Origin")
             if origin and urlparse(origin).netloc != request.host:
                 abort(403)
+            # DNS rebinding: a page on evil.example whose name is later pointed at 127.0.0.1 is
+            # "same origin" with itself, so Origin alone proves nothing. Our own pages are only ever
+            # reached as localhost or 127.0.0.1, and since a POST can now move a file to the Trash,
+            # nothing else is accepted.
+            if (urlparse("//" + request.host).hostname or "") not in _LOOPBACK_HOSTS:
+                abort(403)
 
     @app.route("/lang/<code>")
     def set_lang(code: str):
@@ -323,7 +338,7 @@ def create_app(db_path: Path) -> Flask:
 
         offset = (page - 1) * page_size
         list_sql = (
-            f"SELECT id, path, dominant_color_hex FROM images WHERE {where} "
+            f"SELECT id, path FROM images WHERE {where} "
             "ORDER BY exif_datetime_original DESC, added_at DESC "
             "LIMIT ? OFFSET ?"
         )
@@ -676,7 +691,124 @@ def create_app(db_path: Path) -> Flask:
             exif=exif,
             palette=palette,
             back_qs=request.args.get("back", ""),
+            files_allowed=config.FILES_ALLOW_CHANGES,
+            can_rewrite=filemods.can_rewrite(Path(row["path"])),
+            edited=request.args.get("edited") == "1",
         )
+
+    # ---- removing and editing a photo (INV-2 as amended: see photoedit.py) ----
+
+    def _scan_running() -> bool:
+        return jobs.get_status().get("status") == "running"
+
+    def _error_texts(err: FileChangeError) -> dict:
+        lang = current_lang()
+        code = err.code if err.code in FILE_ERROR_CODES else "bad_request"
+        return {
+            "what": i18n.translate(lang, f"files.err.{code}"),
+            "action": i18n.translate(lang, f"files.err.{code}.action"),
+            "detail": err.detail or None,
+        }
+
+    def _result(kind: str, what: str, status: int = 200, row=None, action=None, detail=None):
+        return (
+            render_template(
+                "files_result.html",
+                kind=kind, what=what, action=action, detail=detail, image=row,
+                back_qs=request.values.get("back", ""),
+            ),
+            status,
+        )
+
+    def _file_error(err: FileChangeError, row=None, status: int = 400):
+        return _result("error", status=status, row=row, **_error_texts(err))
+
+    def _photo_for_action(image_id: int):
+        # These change files on the machine running the server: only its own browser may ask.
+        if request.remote_addr not in _LOOPBACK_ADDRS:
+            abort(403)
+        row = db.get_image(get_conn(), image_id)
+        if row is None:
+            abort(404)
+        return row
+
+    @app.route("/image/<int:image_id>/remove", methods=["GET", "POST"])
+    def remove_photo(image_id: int):
+        row = _photo_for_action(image_id)
+        conn = get_conn()
+        exists = Path(row["path"]).exists()
+        if request.method == "GET":
+            return render_template(
+                "remove.html", image=row, filename=Path(row["path"]).name, exists=exists,
+                files_allowed=config.FILES_ALLOW_CHANGES, back_qs=request.args.get("back", ""),
+            )
+        mode = request.form.get("mode")
+        lang = current_lang()
+        if mode == "catalog":
+            if _scan_running():
+                return _file_error(FileChangeError("scan_running"), row, 409)
+            photoedit.remove_from_catalog(conn, row)
+            return _result("info", i18n.translate(lang, "files.removed_catalog"))
+        if mode == "file":
+            if _scan_running():
+                return _file_error(FileChangeError("scan_running"), row, 409)
+            try:
+                photoedit.delete_photo(conn, row)
+            except FileChangeError as err:
+                return _file_error(err, row, 403 if err.code == "disabled" else 500)
+            return _result("info", i18n.translate(lang, "files.removed_file"))
+        return _file_error(FileChangeError("bad_request"), row)
+
+    @app.route("/image/<int:image_id>/edit", methods=["GET", "POST"])
+    def edit_photo(image_id: int):
+        row = _photo_for_action(image_id)
+        conn = get_conn()
+        back_qs = request.values.get("back", "")
+        if not config.FILES_ALLOW_CHANGES:
+            return _file_error(FileChangeError("disabled"), row, 403)
+        if not filemods.can_rewrite(Path(row["path"])):
+            return _file_error(FileChangeError("unsupported_format", Path(row["path"]).suffix), row)
+
+        current = row["exif_datetime_original"] or ""
+        values = {
+            "date": current.replace(":", "-", 2) if re.match(r"^\d{4}:\d{2}:\d{2} ", current) else "",
+            "tags": ", ".join(db.get_tags_for_image(conn, image_id)),
+        }
+
+        def form_page(err: FileChangeError | None = None, status: int = 200):
+            return (
+                render_template(
+                    "edit.html", image=row, filename=Path(row["path"]).name, values=values,
+                    error=_error_texts(err) if err else None, back_qs=back_qs,
+                ),
+                status,
+            )
+
+        if request.method == "GET":
+            return form_page()
+        if "tags" not in request.form or "date" not in request.form:
+            return _file_error(FileChangeError("bad_request"), row)
+        values = {"date": request.form["date"], "tags": request.form["tags"]}
+        if request.form.get("action") == "back":  # ("back" is the grid's query string)
+            return form_page()
+        if _scan_running():
+            return _file_error(FileChangeError("scan_running"), row, 409)
+        try:
+            plan = photoedit.plan_edit(conn, row, values["date"], values["tags"])
+        except FileChangeError as err:
+            return form_page(err, 400)
+        if request.form.get("confirm") != "1":
+            added = [t for t in plan.tags_new or [] if t not in plan.tags_old]
+            removed = [t for t in plan.tags_old if plan.tags_new is not None and t not in plan.tags_new]
+            return render_template(
+                "edit_confirm.html", image=row, filename=Path(row["path"]).name, values=values, plan=plan,
+                added=added, removed=removed, back_qs=back_qs,
+            )
+        try:
+            photoedit.apply_edit(conn, row, plan)
+        except FileChangeError as err:
+            return _file_error(err, row, 500)
+        return redirect(url_for("image_detail", image_id=image_id, edited=1, back=back_qs), 303)
 
     @app.route("/thumb/<int:image_id>.jpg")
     def thumb(image_id: int):

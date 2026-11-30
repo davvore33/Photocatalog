@@ -77,6 +77,12 @@ CREATE TABLE IF NOT EXISTS tagging_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_tagging_events_model ON tagging_events(model);
+
+-- Photos taken out of the catalog while their file stays on disk: a scan must not bring them back.
+CREATE TABLE IF NOT EXISTS removed_paths (
+    path       TEXT PRIMARY KEY,
+    removed_at TEXT NOT NULL
+);
 """
 
 
@@ -103,12 +109,17 @@ def _m2_orientation(conn: sqlite3.Connection) -> None:
         _backfill_orientation(conn)
 
 
+def _m3_removed_paths(conn: sqlite3.Connection) -> None:
+    conn.execute("CREATE TABLE IF NOT EXISTS removed_paths (path TEXT PRIMARY KEY, removed_at TEXT NOT NULL)")
+
+
 # Ordered, append-only: entry N takes a catalog from version N-1 to N (PRAGMA user_version). Never
 # edit or reorder a shipped step; add a new one, and keep SCHEMA describing the newest shape.
 # Each step must be safe on a catalog that already has its change (older versions did not stamp).
 MIGRATIONS = [
     _m1_date_guess_columns,
     _m2_orientation,
+    _m3_removed_paths,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -231,6 +242,10 @@ def get_image(conn: sqlite3.Connection, image_id: int) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM images WHERE id = ?", (image_id,)).fetchone()
 
 
+def image_exists(conn: sqlite3.Connection, image_id: int) -> bool:
+    return conn.execute("SELECT 1 FROM images WHERE id = ?", (image_id,)).fetchone() is not None
+
+
 def insert_image(conn: sqlite3.Connection, fields: dict) -> int:
     columns = ", ".join(fields.keys())
     placeholders = ", ".join("?" for _ in fields)
@@ -264,6 +279,26 @@ def update_image_path(conn: sqlite3.Connection, image_id: int, new_path: str, up
 def delete_image(conn: sqlite3.Connection, image_id: int) -> None:
     conn.execute("DELETE FROM images WHERE id = ?", (image_id,))
     conn.commit()
+
+
+def remember_removed(conn: sqlite3.Connection, path: str, removed_at: str) -> None:
+    """A photo left out of the catalog on purpose: scans skip this path from now on."""
+    conn.execute("INSERT OR REPLACE INTO removed_paths (path, removed_at) VALUES (?, ?)", (path, removed_at))
+    conn.commit()
+
+
+def removed_paths(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute("SELECT path, removed_at FROM removed_paths ORDER BY removed_at DESC, path").fetchall()
+
+
+def forget_removed(conn: sqlite3.Connection, path: str | None = None) -> int:
+    """Let scans see these paths again (one path, or all of them). Returns how many were let go."""
+    if path is None:
+        cursor = conn.execute("DELETE FROM removed_paths")
+    else:
+        cursor = conn.execute("DELETE FROM removed_paths WHERE path = ?", (path,))
+    conn.commit()
+    return cursor.rowcount
 
 
 def set_tags(conn: sqlite3.Connection, image_id: int, tag_names: list[str]) -> None:

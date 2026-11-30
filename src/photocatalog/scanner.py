@@ -252,6 +252,7 @@ def scan_stage_a(
     files = list(iter_image_files(folder, skip_raw=skip_raw, exclude=exclude))
     total = len(files)
     logger.info("scan stage A: found %d image files", total)
+    left_out = {row["path"] for row in db.removed_paths(conn)}  # taken out of the catalog on purpose
     last_progress = time.monotonic()
     for path in files:
         if cancel_event is not None and cancel_event.is_set():
@@ -265,6 +266,8 @@ def scan_stage_a(
             )
         summary.scanned += 1
         path_str = str(path.resolve())
+        if path_str in left_out:
+            continue
 
         size, mtime = stat_fingerprint(path)
         existing = db.get_image_by_path(conn, path_str)
@@ -465,6 +468,9 @@ def scan_stage_b(
 
     def record(done: int, row, path: Path, outcome) -> None:
         tags, raw, elapsed, error = outcome
+        if not db.image_exists(conn, row["id"]):  # taken out of the catalog while it was in flight
+            logger.info("[%d/%d] %s left the catalog while being tagged: result dropped", done, total, path)
+            return
         if error is None:
             db.record_tagging_event(conn, model, elapsed, True, _now())
             logger.info(
