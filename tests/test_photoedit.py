@@ -104,14 +104,16 @@ def test_when_the_trash_refuses_nothing_changes(library, allowed):
     assert (folder / "a.jpg").exists() and row_of(conn, folder, "a.jpg") is not None
 
 
-def test_a_photo_whose_file_is_already_gone_can_still_be_deleted_from_the_catalog(library, allowed):
+def test_a_file_that_cannot_be_seen_is_not_reported_as_trashed(library, allowed):
+    """An unplugged disk looks like a deleted file: refuse, and keep the row."""
     conn, folder = library
     row = row_of(conn, folder, "a.jpg")
     (folder / "a.jpg").unlink()
     with patch("send2trash.send2trash") as trash:
-        photoedit.delete_photo(conn, row)
+        with pytest.raises(FileChangeError) as err:
+            photoedit.delete_photo(conn, row)
     trash.assert_not_called()
-    assert row_of(conn, folder, "a.jpg") is None
+    assert err.value.code == "file_missing" and row_of(conn, folder, "a.jpg") is not None
 
 
 # ---- plan the edit -----------------------------------------------------------------------------
@@ -266,3 +268,76 @@ def test_the_removed_command_lists_and_releases(library, tmp_path, capsys):
     assert rescan(conn, folder).added == 1
     assert cli.main(["removed", "--db", db_path]) == 0
     assert "No photo" in capsys.readouterr().out
+
+
+# ---- code review of PR #7 ----------------------------------------------------------------------
+
+
+def test_removing_a_photo_whose_disk_is_not_connected_still_keeps_scans_from_adding_it_back(library):
+    conn, folder = library
+    row = row_of(conn, folder, "a.jpg")
+    (folder / "a.jpg").rename(folder / "hidden.jpg")  # what an offline NAS looks like from here
+    photoedit.remove_from_catalog(conn, row)
+    (folder / "hidden.jpg").rename(folder / "a.jpg")  # the disk comes back
+    assert rescan(conn, folder).added == 0
+    assert row_of(conn, folder, "a.jpg") is None
+
+
+def test_a_date_only_edit_does_not_touch_the_tags(library, allowed):
+    """The form always posts the tags: a photo with more than MAX_TAGS, or one whose tag now
+    canonicalises differently, must still be datable, and its keywords must not be rewritten."""
+    conn, folder = library
+    row = row_of(conn, folder, "a.jpg")
+    names = [f"tag{chr(97 + i // 26)}{chr(97 + i % 26)}" for i in range(photoedit.MAX_TAGS + 10)]
+    db.set_tags(conn, row["id"], names)
+    posted = ", ".join(db.get_tags_for_image(conn, row["id"]))
+    plan = photoedit.plan_edit(conn, row, "2019-05-06", posted)
+    assert plan.tags_new is None and plan.date_new is not None
+    photoedit.apply_edit(conn, row, plan)
+    assert filemods.read_keywords(folder / "a.jpg") is None
+    assert sorted(db.get_tags_for_image(conn, row["id"])) == sorted(names)
+
+
+def test_when_the_reread_fails_the_row_still_gets_the_date_and_the_tags(library, allowed):
+    conn, folder = library
+    row = row_of(conn, folder, "a.jpg")
+    plan = photoedit.plan_edit(conn, row, "2019-05-06 08:09:10", "beach")
+    with patch.object(scanner, "_extract_static_fields", return_value=None):
+        with pytest.raises(FileChangeError) as err:
+            photoedit.apply_edit(conn, row, plan)
+    assert err.value.code == "reread_failed"
+    after = db.get_image(conn, row["id"])
+    assert after["exif_datetime_original"] == "2019:05:06 08:09:10"
+    assert db.get_tags_for_image(conn, row["id"]) == ["beach"]
+    assert after["tags_status"] == "done"
+    assert after["file_hash"] == row["file_hash"]  # a scan will read the changed file again
+
+
+def test_a_multi_picture_file_is_refused_before_and_while_writing(library, allowed):
+    conn, folder = library
+    path = folder / "a.jpg"
+    data = path.read_bytes()
+    mpf = b"MPF\x00" + b"\x00" * 20
+    path.write_bytes(data[:2] + b"\xff\xe2" + (len(mpf) + 2).to_bytes(2, "big") + mpf + data[2:])
+    row = row_of(conn, folder, "a.jpg")
+    before = path.read_bytes()
+    with pytest.raises(FileChangeError) as err:
+        photoedit.plan_edit(conn, row, "2019-05-06", "beach")
+    assert err.value.code == "unsafe_exif"
+    with pytest.raises(FileChangeError) as err:
+        filemods.rewrite_jpeg(path, date="2019:05:06 10:00:00")
+    assert err.value.code == "unsafe_exif" and path.read_bytes() == before
+
+
+def test_a_hard_linked_file_is_refused(library, allowed, tmp_path):
+    import os
+
+    conn, folder = library
+    os.link(folder / "a.jpg", tmp_path / "export.jpg")
+    before = (folder / "a.jpg").read_bytes()
+    with pytest.raises(FileChangeError) as err:
+        photoedit.plan_edit(conn, row_of(conn, folder, "a.jpg"), "2019-05-06", None)
+    assert err.value.code == "linked_file"
+    with pytest.raises(FileChangeError) as err:
+        filemods.rewrite_jpeg(folder / "a.jpg", date="2019:05:06 10:00:00")
+    assert err.value.code == "linked_file" and (folder / "a.jpg").read_bytes() == before

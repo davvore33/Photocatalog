@@ -466,3 +466,24 @@ def test_stage_a_stores_displayed_orientation(tmp_path: Path):
     stored = {Path(r["path"]).name: (r["width"], r["height"], r["orientation"]) for r in conn.execute("SELECT * FROM images")}
     assert stored["vertical.jpg"] == (1600, 1000, "portrait")  # true pixel size is kept
     assert stored["wide.jpg"] == (1600, 1000, "landscape")
+
+
+def test_stage_b_drops_the_result_of_a_photo_removed_while_it_was_being_tagged(tmp_path: Path):
+    folder = tmp_path / "photos"
+    _make_photos(folder, 2)
+    conn = db.connect(tmp_path / "catalog.db")
+    summary = scanner.ScanSummary()
+    scanner.scan_stage_a(conn, folder, summary)
+    gone = conn.execute("SELECT id FROM images ORDER BY id").fetchone()["id"]
+
+    def tags_and_lose_a_row(*_args, **_kwargs):
+        db.delete_image(conn, gone)  # the user removed it from the catalog meanwhile
+        return ["x"], "{}"
+
+    with patch("photocatalog.vision.generate_tags", side_effect=tags_and_lose_a_row):
+        scanner.scan_stage_b(conn, summary, model="m")
+
+    assert db.get_image(conn, gone) is None
+    assert summary.tagged == 1  # the photo that is still there; not the one that left
+    assert conn.execute("SELECT COUNT(*) FROM tagging_events").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM image_tags WHERE image_id = ?", (gone,)).fetchone()[0] == 0

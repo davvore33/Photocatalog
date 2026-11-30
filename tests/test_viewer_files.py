@@ -212,7 +212,7 @@ def test_a_mistake_brings_the_form_back_with_what_was_typed(client, setup, allow
 
 
 def test_back_returns_to_the_form_without_checking_anything(client, setup, allowed):
-    resp = client.post(f"/image/{setup[2]}/edit", data={"date": "typed", "tags": "x", "back": "1"})
+    resp = client.post(f"/image/{setup[2]}/edit", data={"back": "", "date": "typed", "tags": "x", "action": "back"})
     assert resp.status_code == 200 and 'value="typed"' in text(resp)
 
 
@@ -242,3 +242,46 @@ def test_every_error_code_the_code_can_raise_has_a_message_in_both_languages():
     for lang, table in i18n.TRANSLATIONS.items():
         for code in FILE_ERROR_CODES:
             assert f"files.err.{code}" in table and f"files.err.{code}.action" in table, (lang, code)
+
+
+# ---- code review of PR #7 ----------------------------------------------------------------------
+
+
+def test_the_review_page_appears_when_the_photo_was_opened_from_a_filtered_grid(client, setup, allowed):
+    """`back` is the grid's query string; it must not be mistaken for the Back button."""
+    data = {"back": "tags=beach&page=2", "date": "2019-05-06", "tags": "beach, sea"}
+    resp = client.post(f"/image/{setup[2]}/edit", data=data)
+    assert resp.status_code == 200 and 'name="confirm"' in text(resp)
+    resp = client.post(f"/image/{setup[2]}/edit", data={**data, "confirm": "1"})
+    assert resp.status_code == 303 and "back=tags%3Dbeach%26page%3D2" in resp.headers["Location"]
+
+
+def test_the_back_button_works_with_or_without_a_grid_query(client, setup, allowed):
+    for back in ("", "tags=beach"):
+        resp = client.post(f"/image/{setup[2]}/edit",
+                           data={"back": back, "date": "typed", "tags": "x", "action": "back"})
+        assert resp.status_code == 200 and 'value="typed"' in text(resp)
+
+
+def test_the_confirm_page_names_its_button_apart_from_the_grid_query(client, setup, allowed):
+    page = text(client.post(f"/image/{setup[2]}/edit", data={"date": "2019-05-06", "tags": "beach"}))
+    assert 'name="action" value="back"' in page
+
+
+def test_removing_from_the_catalog_is_refused_while_a_scan_runs(client, setup):
+    app, folder, photo, _raw, db_path = setup
+    with patch.object(jobs, "get_status", return_value={"status": "running"}):
+        resp = client.post(f"/image/{photo}/remove", data={"mode": "catalog"})
+    assert resp.status_code == 409 and photo in [r["id"] for r in rows(db_path)]
+
+
+def test_removing_a_photo_whose_file_is_not_there_is_remembered(client, setup):
+    app, folder, photo, _raw, db_path = setup
+    (folder / "a.jpg").rename(folder / "away.jpg")
+    assert client.post(f"/image/{photo}/remove", data={"mode": "catalog"}).status_code == 200
+    (folder / "away.jpg").rename(folder / "a.jpg")
+    conn = db.connect(db_path)
+    summary = scanner.ScanSummary()
+    scanner.scan_stage_a(conn, folder, summary)
+    conn.close()
+    assert summary.added == 0

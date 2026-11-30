@@ -242,6 +242,10 @@ def get_image(conn: sqlite3.Connection, image_id: int) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM images WHERE id = ?", (image_id,)).fetchone()
 
 
+def image_exists(conn: sqlite3.Connection, image_id: int) -> bool:
+    return conn.execute("SELECT 1 FROM images WHERE id = ?", (image_id,)).fetchone() is not None
+
+
 def insert_image(conn: sqlite3.Connection, fields: dict) -> int:
     columns = ", ".join(fields.keys())
     placeholders = ", ".join("?" for _ in fields)

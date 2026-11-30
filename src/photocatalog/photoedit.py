@@ -57,14 +57,15 @@ def require_allowed() -> None:
 # ---- removing ----------------------------------------------------------------------------------
 
 
-def remove_from_catalog(conn: sqlite3.Connection, row: sqlite3.Row, remember: bool = True) -> None:
-    """Take the photo out of the catalog and keep scans from adding it back (``remember``; there is
-    nothing to keep out when the file is already gone). The file is not touched."""
+def remove_from_catalog(conn: sqlite3.Connection, row: sqlite3.Row) -> None:
+    """Take the photo out of the catalog and keep scans from adding it back. The path is always
+    remembered, even when the file cannot be seen now: an unplugged disk or an offline NAS looks
+    the same as a deleted file, and the photo would otherwise return at the next scan. The file is
+    not touched."""
     db.delete_image(conn, row["id"])
     scanner._drop_thumbnail_if_unused(conn, row["file_hash"])
-    if remember:
-        db.remember_removed(conn, row["path"], _now())
-    logger.info("removed from the catalog (file kept: %s): %s", remember, row["path"])
+    db.remember_removed(conn, row["path"], _now())
+    logger.info("removed from the catalog (file kept): %s", row["path"])
 
 
 def delete_photo(conn: sqlite3.Connection, row: sqlite3.Row) -> None:
@@ -72,8 +73,9 @@ def delete_photo(conn: sqlite3.Connection, row: sqlite3.Row) -> None:
     nothing changes."""
     require_allowed()
     path = Path(row["path"])
-    if path.exists():
-        filemods.move_to_trash(path)
+    if not path.exists():  # gone, or on a disk that is not connected: do not claim it was trashed
+        raise FileChangeError("file_missing", str(path))
+    filemods.move_to_trash(path)
     db.delete_image(conn, row["id"])
     scanner._drop_thumbnail_if_unused(conn, row["file_hash"])
     logger.info("moved to the Trash and removed from the catalog: %s", row["path"])
@@ -124,13 +126,16 @@ def plan_edit(conn: sqlite3.Connection, row: sqlite3.Row, date_text: str, tags_t
         raise FileChangeError("file_missing", str(path))
     if not filemods.can_rewrite(path):
         raise FileChangeError("unsupported_format", path.suffix)
+    filemods.check_editable(path)
 
     current = row["exif_datetime_original"]
     date_new = _parse_date(date_text, current) if date_text.strip() else None
     if date_new == current:
         date_new = None
     tags_old = db.get_tags_for_image(conn, row["id"])
-    tags_new = _parse_tags(conn, tags_text) if tags_text is not None else None
+    # the form always posts the tags field: unchanged text is not a request to touch them
+    untouched = tags_text is None or tags_text.strip() == ", ".join(tags_old)
+    tags_new = None if untouched else _parse_tags(conn, tags_text)
     if tags_new is not None and sorted(tags_new) == sorted(tags_old):
         tags_new = None
     if date_new is None and tags_new is None:
@@ -156,17 +161,27 @@ def apply_edit(conn: sqlite3.Connection, row: sqlite3.Row, plan: EditPlan) -> No
         path, plan.date_old, plan.date_new, plan.tags_old, plan.tags_new,
     )
 
-    size, mtime = stat_fingerprint(path)
-    new_hash = sha256_file(path)
-    fields = scanner._extract_static_fields(path, new_hash)
-    if fields is None:  # the file is written and was checked: a rescan will pick it up
-        raise FileChangeError("reread_failed", str(path))
-    fields.update(file_hash=new_hash, file_size=size, mtime=mtime, updated_at=_now())
+    # Whatever happens next, the file now holds the date and tags: the catalog must say so too.
+    fields: dict = {"updated_at": _now()}
     if plan.date_new is not None:
-        fields.update(date_inferred=None, date_source=None)  # now a real date (INV-4)
+        fields.update(exif_datetime_original=plan.date_new, date_inferred=None, date_source=None)  # INV-4
+    reread_error: str | None = None
+    try:
+        size, mtime = stat_fingerprint(path)
+        new_hash = sha256_file(path)
+        extracted = scanner._extract_static_fields(path, new_hash)
+        if extracted is None:
+            reread_error = "the file could not be read back"
+        else:  # the row now describes the file on disk, so the next scan sees "unchanged"
+            fields.update(extracted)
+            fields.update(file_hash=new_hash, file_size=size, mtime=mtime)
+    except OSError as exc:
+        reread_error = str(exc)
     if plan.tags_new is not None and row["tags_status"] in ("pending", "error"):
         fields.update(tags_status="done", error_message=None)  # the model must not overwrite them
     db.update_image(conn, row["id"], fields)
     if plan.tags_new is not None:
         db.set_tags(conn, row["id"], plan.tags_new)
+    if reread_error is not None:  # the row keeps its old fingerprint: a scan re-reads the file
+        raise FileChangeError("reread_failed", reread_error)
     scanner._drop_thumbnail_if_unused(conn, row["file_hash"])

@@ -104,6 +104,36 @@ def _split_jpeg(data: bytes) -> tuple[list[tuple[int, bytes]], bytes]:
         pos += 2 + length
 
 
+_MPF_ID = b"MPF\x00"
+
+
+def _check_no_absolute_offsets(segments: list[tuple[int, bytes]]) -> None:
+    """A multi-picture file (MPO: some phones and Sony bodies) keeps, in an APP2 segment, the
+    offsets of its other images. Changing the header's length would leave them pointing at the
+    wrong bytes, and the first image would still decode, so nothing would notice."""
+    if any(marker == 0xE2 and payload.startswith(_MPF_ID) for marker, payload in segments):
+        raise FileChangeError("unsafe_exif", "multi-picture file (MPF segment)")
+
+
+def _check_not_linked(path: Path) -> None:
+    """The swap writes a new file: a hard link to the old one would silently keep the old content."""
+    try:
+        if os.stat(path).st_nlink > 1:
+            raise FileChangeError("linked_file", str(path))
+    except OSError as exc:
+        raise FileChangeError("write_failed", str(exc)) from exc
+
+
+def check_editable(path: Path) -> None:
+    """Raise the FileChangeError ``rewrite_jpeg`` would, for what can be known before writing."""
+    _check_not_linked(path)
+    try:
+        segments, _rest = _split_jpeg(Path(path).read_bytes())
+    except OSError as exc:
+        raise FileChangeError("write_failed", str(exc)) from exc
+    _check_no_absolute_offsets(segments)
+
+
 def _join(segments: list[tuple[int, bytes]], rest: bytes) -> bytes:
     out = [_SOI]
     for marker, payload in segments:
@@ -362,6 +392,7 @@ def rewrite_jpeg(path: Path, date: str | None = None, keywords: list[str] | None
         raise FileChangeError("unsupported_format", path.suffix)
     if not os.access(path, os.W_OK):
         raise FileChangeError("read_only", str(path))
+    _check_not_linked(path)
     try:
         data = path.read_bytes()
     except OSError as exc:
@@ -370,6 +401,7 @@ def rewrite_jpeg(path: Path, date: str | None = None, keywords: list[str] | None
     segments, rest = _split_jpeg(data)
     if _join(segments, rest) != data:  # our reading of the file must give the file back
         raise FileChangeError("unsupported_format", "the header does not round-trip")
+    _check_no_absolute_offsets(segments)
     if date is not None:
         segments = _with_date(segments, date)
     if keywords is not None:

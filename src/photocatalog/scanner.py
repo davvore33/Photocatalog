@@ -468,6 +468,9 @@ def scan_stage_b(
 
     def record(done: int, row, path: Path, outcome) -> None:
         tags, raw, elapsed, error = outcome
+        if not db.image_exists(conn, row["id"]):  # taken out of the catalog while it was in flight
+            logger.info("[%d/%d] %s left the catalog while being tagged: result dropped", done, total, path)
+            return
         if error is None:
             db.record_tagging_event(conn, model, elapsed, True, _now())
             logger.info(

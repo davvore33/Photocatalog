@@ -28,7 +28,7 @@ _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 FILE_ERROR_CODES = (
     "disabled", "file_missing", "unsupported_format", "bad_date", "bad_tags", "too_many_tags",
     "nothing_to_change", "unsafe_exif", "unsafe_xmp", "too_large", "read_only", "write_failed",
-    "verify_failed", "trash_failed", "no_trash", "reread_failed", "scan_running", "bad_request",
+    "verify_failed", "linked_file", "trash_failed", "no_trash", "reread_failed", "scan_running", "bad_request",
 )
 
 ORIENTATIONS = ("landscape", "portrait", "square")
@@ -745,7 +745,9 @@ def create_app(db_path: Path) -> Flask:
         mode = request.form.get("mode")
         lang = current_lang()
         if mode == "catalog":
-            photoedit.remove_from_catalog(conn, row, remember=exists)
+            if _scan_running():
+                return _file_error(FileChangeError("scan_running"), row, 409)
+            photoedit.remove_from_catalog(conn, row)
             return _result("info", i18n.translate(lang, "files.removed_catalog"))
         if mode == "file":
             if _scan_running():
@@ -787,7 +789,7 @@ def create_app(db_path: Path) -> Flask:
         if "tags" not in request.form or "date" not in request.form:
             return _file_error(FileChangeError("bad_request"), row)
         values = {"date": request.form["date"], "tags": request.form["tags"]}
-        if request.form.get("back"):
+        if request.form.get("action") == "back":  # ("back" is the grid's query string)
             return form_page()
         if _scan_running():
             return _file_error(FileChangeError("scan_running"), row, 409)

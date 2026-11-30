@@ -337,6 +337,9 @@ def cmd_prune(args: argparse.Namespace) -> int:
 def cmd_removed(args: argparse.Namespace) -> int:
     """The photos taken out of the catalog on purpose (files kept): list them, or let scans see them again."""
     db_path = Path(args.db).expanduser()
+    if not db_path.exists():
+        print(f"error: {db_path} does not exist", file=sys.stderr)
+        return 1
     with db.open_db(db_path) as conn:
         if args.release_all or args.release:
             n = db.forget_removed(conn, None if args.release_all else str(Path(args.release).expanduser().resolve()))
