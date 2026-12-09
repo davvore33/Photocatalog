@@ -35,7 +35,7 @@ It does **not** see: whether the focus order makes sense, whether a name is a *g
 
 ## 3. Keyboard walkthrough (do this per screen before the phase closes)
 
-Unplug the mouse. For each of: grid, folders, detail, scan. Tick when true.
+Unplug the mouse. For each of: grid, folders, detail, scan. Tick when true. The file-action pages have their own list right after this one.
 
 - [ ] Tab reaches every control, in reading order; nothing is skipped, nothing traps.
 - [ ] The focus ring is visible on every stop, in light and dark.
@@ -46,19 +46,36 @@ Unplug the mouse. For each of: grid, folders, detail, scan. Tick when true.
 - [ ] 200 % zoom: nothing is cut off, nothing overlaps.
 - [ ] VoiceOver (macOS) / NVDA (Windows): the grid, a photo and an error are understandable without seeing the screen.
 
+### Keyboard walkthrough: removing and editing a photo (FR-33, FR-34)
+
+Needs `[files] allow_changes = true` in the settings file for everything below except the first item. Use a **copy** of a JPEG that is not in your real catalog (scan a scratch folder): an edit rewrites the file and there is no undo. Tick when true.
+
+- [ ] Detail page, without the switch: the "Manage" section offers "Remove from the catalog" and says how to turn the rest on (a sentence, not a dead button).
+- [ ] Detail page, with the switch: Remove, Delete file and Edit are reachable with Tab, in that reading order, after the photo data and before the footer.
+- [ ] Remove page: the two choices (catalog only / file to the Trash) are separate buttons with different names; the focus lands on the page heading or the first control, not on a destructive button; Escape or the "back to the photo" link leaves without doing anything.
+- [ ] Remove page for a file that is not on disk (rename it, reload): only the catalog choice is offered, and the page says why.
+- [ ] Edit form: date and tags are labelled; Tab goes date → tags → Review; typing a wrong date and pressing Enter brings the form back with what was typed and a message that says what to do (the focus is on the message or the field, and a screen reader announces it).
+- [ ] Review page: the before/after of the date and of each tag is readable without colour (added and removed tags differ by text, not only by shade); "Confirm" and "Back" are both reachable; Back returns to the form with the typed values, including when the photo was opened from a filtered or paged grid.
+- [ ] Result page: says what changed in the file **and** in the catalog; has a link back to the photo (keeping the grid's filters) and to the grid.
+- [ ] A refused file (a RAW, a read-only file, a copy with a hard link): the message names what happened and what to do next; the technical text is folded under "details".
+- [ ] During a browser scan: Remove and Edit are refused with a message, not a blank page.
+- [ ] 200 % zoom and dark mode on the remove, edit and review pages: nothing is cut off or overlaps, and the before/after table is still readable.
+- [ ] VoiceOver / NVDA: the remove page, the review page and an error are understandable without seeing the screen; the destructive button says what it does ("Move the file to the Trash"), not "OK".
+
 ## 4. People test (part 2, needs three to five people who are not developers)
 
-Do it on their own machine or yours, they use the browser, **you say nothing** except the task; write down where they hesitate, what they click that does nothing, and what they say aloud. Stop a task after five minutes and note it as failed.
+The sheet to print or copy for each person is [people-test.md](people-test.md). Do it on their own machine or yours, they use the browser, **you say nothing** except the task; write down where they hesitate, what they click that does nothing, and what they say aloud. Stop a task after five minutes and note it as failed.
 
 Setup: a catalog of at least a few hundred of *their kind* of photos, already tagged, plus one folder of untagged photos that is not in the catalog.
 
-Tasks (read aloud, one at a time):
+Tasks (read aloud, one at a time; task 5 is optional and needs the file-actions switch on, on a copy of a JPEG):
 
 1. "Find the photos of a beach." (tag search)
 2. "Find the photos you took in a given month of last year." (dates or folders)
 3. "Open the original file of one of them in your photo program." (detail → Open)
 4. "Add the photos in this folder to the catalog." (Scan page, with a local model; a person who has no Ollama is a finding about Phase 3, not a failure)
+5. "This photo has the wrong date. Fix it to the 3rd of May 2019." (detail → Edit → review → confirm; or, for a photo they do not want in the catalog: "Take this one out of the catalog but keep the file.")
 
 Record per person and task: done / done with help / failed, the time, the first wrong click, one quote. A finding that two people hit is **High**; one person, **Medium**, unless it blocks the task.
 
-Exit of the phase (from the roadmap): every High finding fixed, the checklist above ticked on each screen, and all four tasks done unaided by a first-time person.
+Exit of the phase (from the roadmap): every High finding fixed, the checklist above ticked on each screen, and all four core tasks done unaided by a first-time person.
