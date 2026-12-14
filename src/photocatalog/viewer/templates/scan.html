@@ -60,7 +60,8 @@
           <option value="{{ m.name }}" {% if m.name == default_model %}selected{% endif %}>{{ m.name }}</option>
         {% endfor %}
         {% if default_model not in pulled %}
-          <option value="{{ default_model }}" selected>{{ default_model }} ({{ t('scan.model_not_pulled') }})</option>
+          {# Selected only when no pulled model can read images: else the browser would pick this last "selected" one #}
+          <option value="{{ default_model }}" {% if not (models | rejectattr('vision', 'equalto', false) | list) %}selected{% endif %}>{{ default_model }} ({{ t('scan.model_not_pulled') }})</option>
         {% endif %}
         {% if models | selectattr('vision', 'equalto', false) | list %}
           <optgroup label="{{ t('scan.models_no_images') }}">

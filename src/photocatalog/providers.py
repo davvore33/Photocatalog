@@ -166,7 +166,24 @@ def by_speed(models: list[dict]) -> list[dict]:
     """The picker's order: the models of config.MODELS_BY_SPEED first, fastest first, then the
     rest as given (alphabetical, from ollama_models)."""
     rank = {name: i for i, name in enumerate(config.MODELS_BY_SPEED)}
-    return sorted(models, key=lambda m: rank.get(m["name"].removesuffix(":latest"), len(rank)))
+    return sorted(models, key=lambda m: rank.get(m["name"], len(rank)))
+
+
+def default_model(models: list[dict] | None = None) -> str:
+    """The model to use when none was asked for. A model the profile chose is kept as it is. The
+    built-in default is used when Ollama has it; when it does not but has another model of
+    config.MODELS_BY_SPEED (an install that predates the default), the fastest of those, so a scan
+    does not stop on a 404. Ollama not answering, or none of them pulled: the default, and the
+    error then says how to pull it. `models` is ollama_models()' answer if the caller has it."""
+    default = config.DEFAULT_VISION_MODEL
+    if config.MODEL_FROM_PROFILE or config.PROVIDER_KIND != "ollama":
+        return default
+    if models is None:
+        models = ollama_models()
+    pulled = {m["name"] for m in models or [] if m["vision"] is not False}
+    if default in pulled:
+        return default
+    return next((name for name in config.MODELS_BY_SPEED if name in pulled), default)
 
 
 STRUCTURED_MODES = ("json_schema", "json_object", "none")

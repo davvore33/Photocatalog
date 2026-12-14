@@ -162,6 +162,7 @@ def apply(profile: dict) -> None:
     tagging = profile.get("tagging", {})
     if "model" in tagging:
         config.DEFAULT_VISION_MODEL = tagging["model"]
+        config.MODEL_FROM_PROFILE = True
     if "ollama_url" in tagging:
         config.OLLAMA_URL = tagging["ollama_url"]
     if "timeout_seconds" in tagging:
