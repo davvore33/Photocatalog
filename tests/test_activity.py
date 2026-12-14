@@ -194,3 +194,74 @@ def test_every_page_has_the_activity_button_and_its_panel(client, url):
     assert 'id="activity-button"' in html and 'aria-controls="activity-panel"' in html
     assert 'id="activity-panel"' in html
     assert "activity.js" in html
+
+
+def test_the_picker_lists_the_known_models_fastest_first_then_the_rest():
+    models = [{"name": n, "vision": True} for n in ("aaa", "gemma3:latest", "gemma3:4b", "qwen3-vl:8b", "qwen3-vl:8b-instruct", "zzz")]
+    names = [m["name"] for m in providers.by_speed(models)]
+    # gemma3:latest is another tag than gemma3:4b: it is not ranked, it keeps its alphabetical place
+    assert names == ["gemma3:4b", "qwen3-vl:8b-instruct", "qwen3-vl:8b", "aaa", "gemma3:latest", "zzz"]
+
+
+def test_the_default_model_is_the_fastest_known_one():
+    assert config.DEFAULT_VISION_MODEL == config.MODELS_BY_SPEED[0] == "gemma3:4b"
+
+
+def test_the_scan_page_shows_the_fastest_model_first_and_selected(client, monkeypatch):
+    _models(monkeypatch, [{"name": n, "vision": True} for n in ("qwen3-vl:8b", "gemma3:4b", "qwen3-vl:8b-instruct")])
+    html = client.get("/scan").get_data(as_text=True)
+    order = [html.index(f'<option value="{n}"') for n in ("gemma3:4b", "qwen3-vl:8b-instruct", "qwen3-vl:8b")]
+    assert order == sorted(order)
+    assert '<option value="gemma3:4b" selected>' in html
+
+
+def _vision(*names):
+    return [{"name": n, "vision": True} for n in names]
+
+
+def test_the_default_model_is_used_when_it_is_pulled():
+    assert providers.default_model(_vision("qwen3-vl:8b", "gemma3:4b")) == "gemma3:4b"
+
+
+def test_an_old_install_without_the_new_default_gets_the_fastest_known_model_it_has():
+    # pulled the old README's qwen3-vl:8b (and the instruct one): no 404 on gemma3:4b
+    assert providers.default_model(_vision("qwen3-vl:8b", "qwen3-vl:8b-instruct", "llava:13b")) == "qwen3-vl:8b-instruct"
+    assert providers.default_model(_vision("qwen3-vl:8b")) == "qwen3-vl:8b"
+
+
+def test_a_text_only_model_is_never_the_fallback():
+    models = [{"name": "qwen3-vl:8b", "vision": False}]
+    assert providers.default_model(models) == "gemma3:4b"
+
+
+def test_the_default_stays_when_ollama_is_silent_or_has_no_known_model():
+    assert providers.default_model(None) == "gemma3:4b"  # the autouse patch: unreachable
+    assert providers.default_model([]) == "gemma3:4b"
+    assert providers.default_model(_vision("llava:13b")) == "gemma3:4b"  # never an untested model
+
+
+def test_a_model_the_profile_chose_is_never_swapped():
+    config.DEFAULT_VISION_MODEL = "llava:13b"
+    config.MODEL_FROM_PROFILE = True
+    assert providers.default_model(_vision("gemma3:4b")) == "llava:13b"
+
+
+def test_the_scan_page_preselects_a_pulled_model_when_the_default_is_missing(client, monkeypatch):
+    _models(monkeypatch, _vision("qwen3-vl:8b", "llava:13b"))
+    html = client.get("/scan").get_data(as_text=True)
+    assert '<option value="qwen3-vl:8b" selected>' in html
+    assert "non scaricato" not in html  # the fallback is pulled: nothing to warn about
+
+
+def test_the_not_pulled_option_is_not_selected_when_another_vision_model_is_there(client, monkeypatch):
+    _models(monkeypatch, _vision("llava:13b"))
+    html = client.get("/scan").get_data(as_text=True)
+    assert "non è stato scaricato" in html  # says the default is missing...
+    assert '<option value="gemma3:4b" >' in html or '<option value="gemma3:4b">' in html  # ...lists it, unselected
+    assert 'value="gemma3:4b" selected' not in html
+
+
+def test_the_not_pulled_option_is_selected_when_nothing_else_can_read_images(client, monkeypatch):
+    _models(monkeypatch, [{"name": "llama3", "vision": False}])
+    html = client.get("/scan").get_data(as_text=True)
+    assert 'value="gemma3:4b" selected' in html

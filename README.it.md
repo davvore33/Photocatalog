@@ -25,8 +25,10 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
 pip install -e .              # oppure: pip install -e ".[heic]" per le foto iPhone HEIC
-ollama pull qwen3-vl:8b       # modello vision di default
+ollama pull gemma3:4b         # modello vision di default (il più veloce tra quelli misurati)
 ```
+
+Se `gemma3:4b` non è scaricato ma ne hai un altro tra quelli noti (`qwen3-vl:8b-instruct`, `qwen3-vl:8b`), la scansione usa il più veloce di quelli e lo dice, invece di fermarsi; un modello indicato nel file delle impostazioni non viene mai sostituito.
 
 ## Uso
 
@@ -106,7 +108,7 @@ page_size = 60
 # data_dir = "/Volumes/Veloce/photocatalog"
 
 [tagging]
-model = "qwen3-vl:8b"
+model = "gemma3:4b"          # il default (il più veloce); "qwen3-vl:8b-instruct" è più lento
 ollama_url = "http://localhost:11434/api/chat"   # oppure l'Ollama di un altro computer
 timeout_seconds = 600
 language = "English"       # la lingua dei tag

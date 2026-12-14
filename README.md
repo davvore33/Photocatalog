@@ -25,8 +25,10 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
 pip install -e .              # or: pip install -e ".[heic]" for iPhone HEIC photos
-ollama pull qwen3-vl:8b       # default vision model
+ollama pull gemma3:4b         # default vision model (the fastest we measured)
 ```
+
+If `gemma3:4b` is not pulled but another known model is (`qwen3-vl:8b-instruct`, `qwen3-vl:8b`), scans use the fastest of those and say so, instead of stopping; a model set in the settings file is never swapped.
 
 ## Usage
 
@@ -104,7 +106,7 @@ page_size = 60
 # data_dir = "/Volumes/Fast/photocatalog"
 
 [tagging]
-model = "qwen3-vl:8b"
+model = "gemma3:4b"          # the default (fastest); "qwen3-vl:8b-instruct" is slower
 ollama_url = "http://localhost:11434/api/chat"   # or another computer's Ollama
 timeout_seconds = 600
 language = "English"       # the language of the tags

@@ -5,7 +5,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import config, db, scanner
+from .. import config, db, providers, scanner
 
 logger = logging.getLogger(__name__)
 
@@ -144,5 +144,5 @@ def last_job() -> tuple[str, str] | None:
         return _state["folder"], _state["model"]
 
 
-def default_model() -> str:
-    return config.DEFAULT_VISION_MODEL
+def default_model(models: list[dict] | None = None) -> str:
+    return providers.default_model(models)

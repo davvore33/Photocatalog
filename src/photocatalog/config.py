@@ -75,7 +75,14 @@ PROVIDER_PRICE_OUT = None  # price per million output tokens
 PROVIDER_CURRENCY = ""  # only a label for the two prices above
 MAX_CONCURRENCY = 16
 SAMPLE_PHOTOS = 3  # photos tagged first to measure speed and tokens before the user is asked to go on
-DEFAULT_VISION_MODEL = "qwen3-vl:8b"
+# Vision models known to work with the tagging prompt, fastest first. The first is the default and the
+# browser's model picker lists these first, in this order. Median seconds per photo on one 32 GB Mac,
+# 100 mixed RAW/JPEG photos: gemma3:4b 3.3, qwen3-vl:8b-instruct 6.9, qwen3-vl:8b ~28 (it reasons).
+# Speed is not quality: gemma3:4b agrees with the instruct model on about half of the tags and misses
+# more microphones and banners, so a profile's `[tagging] model` overrides the default.
+MODELS_BY_SPEED = ("gemma3:4b", "qwen3-vl:8b-instruct", "qwen3-vl:8b")
+DEFAULT_VISION_MODEL = MODELS_BY_SPEED[0]
+MODEL_FROM_PROFILE = False  # True when the profile's `[tagging] model` chose it: then it is never swapped
 VISION_TIMEOUT_SECONDS = 600
 VISION_MAX_RETRIES = 2
 

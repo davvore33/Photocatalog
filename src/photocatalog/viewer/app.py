@@ -834,8 +834,10 @@ def create_app(db_path: Path) -> Flask:
 
         # The model picker: what Ollama has pulled, the model of the last scan (or the one asked
         # for in the link) selected, else the default. None = Ollama did not answer.
-        wanted = request.args.get("model", "").strip() or (last[1] if last else "") or jobs.default_model()
         models = providers.ollama_models() if config.PROVIDER_KIND == "ollama" else None
+        wanted = request.args.get("model", "").strip() or (last[1] if last else "") or jobs.default_model(models)
+        if models:
+            models = providers.by_speed(models)  # fastest known model first
 
         entries, list_error = _list_subdirs(browse_path)
 

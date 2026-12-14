@@ -123,6 +123,13 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
         if not args.no_tag:
             where = f" through {config.PROVIDER_URL}" if config.PROVIDER_KIND == "openai" else ""
+            if not args.model:
+                args.model = providers.default_model()
+                if args.model != config.DEFAULT_VISION_MODEL:
+                    print(
+                        f"  {config.DEFAULT_VISION_MODEL} is not pulled in Ollama: using {args.model} instead "
+                        f"(to use the default: ollama pull {config.DEFAULT_VISION_MODEL})"
+                    )
             print(f"Tagging with {args.model}{where} ...")
             try:
                 code = _tag_with_summary(conn, summary, args, folder)
@@ -511,7 +518,10 @@ def build_parser() -> argparse.ArgumentParser:
     scan_p = subparsers.add_parser("scan", help="Scan a folder and update the catalog")
     scan_p.add_argument("folder")
     scan_p.add_argument("--db", default=str(config.DEFAULT_DB_PATH))
-    scan_p.add_argument("--model", default=config.DEFAULT_VISION_MODEL)
+    scan_p.add_argument(
+        "--model", default=None,
+        help="Vision model (default: the profile's, else the fastest known one that Ollama has pulled)",
+    )
     scan_p.add_argument(
          "--no-tag", action="store_true", help="Skip the Ollama vision tagging stage"
       )

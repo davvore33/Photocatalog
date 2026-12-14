@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
-from photocatalog import cli, config, profile, vision
+from photocatalog import cli, config, profile, providers, vision
 
 
 def _write(tmp_path: Path, text: str) -> Path:
@@ -152,7 +152,9 @@ def test_the_cli_refuses_a_broken_profile_before_doing_anything(tmp_path, monkey
 def test_the_profile_model_is_the_cli_default_and_the_one_sent_to_ollama(tmp_path, monkeypatch):
     monkeypatch.setenv(config.PROFILE_ENV, str(_write(tmp_path, '[tagging]\nmodel = "llava:13b"')))
     profile.load_and_apply()
-    assert cli.build_parser().parse_args(["scan", str(tmp_path)]).model == "llava:13b"
+    # --model has no default of its own: the scan resolves it, and a profile's model is never swapped
+    assert cli.build_parser().parse_args(["scan", str(tmp_path)]).model is None
+    assert providers.default_model([{"name": "gemma3:4b", "vision": True}]) == "llava:13b"
 
     sent = {}
 
