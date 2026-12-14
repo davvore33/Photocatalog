@@ -73,7 +73,12 @@
     refresh();
   });
 
+  // Escape leaves the mode only from the grid or the bar: the same key closes the calendar and the
+  // Activity panel, and one press must not also drop a selection of forty photos.
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && selecting) { setSelecting(false); toggle.focus(); }
+    if (event.key !== 'Escape' || !selecting || event.defaultPrevented) return;
+    if (!grid.contains(document.activeElement) && !bar.contains(document.activeElement)) return;
+    setSelecting(false);
+    toggle.focus();
   });
 })();

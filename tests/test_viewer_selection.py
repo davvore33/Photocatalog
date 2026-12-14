@@ -247,3 +247,74 @@ def test_a_later_scan_does_not_bring_the_removed_photos_back(tmp_path):
     scanner.scan_stage_a(conn, folder, scanner.ScanSummary())
     assert conn.execute("SELECT COUNT(*) FROM images").fetchone()[0] == 0
     conn.close()
+
+
+# ---- code review of PR #10 -----------------------------------------------------------------------
+
+
+def test_an_id_too_big_for_sqlite_is_not_an_id_and_not_a_crash(client, cat):
+    resp = client.get("/remove-selected?ids=99999999999999999999")
+    assert resp.status_code == 400 and "Nessuna foto selezionata" in text(resp)
+    ok = client.get(f"/remove-selected?ids=99999999999999999999,{cat[2][0]}")  # the real id still counts
+    assert ok.status_code == 200 and "Rimuovere 1 foto" in text(ok)
+
+
+def test_a_link_to_a_page_that_emptied_lands_on_the_last_page(client, cat, monkeypatch):
+    monkeypatch.setattr(config, "DEFAULT_PAGE_SIZE", 2)
+    html = text(client.get("/?page=9"))  # 3 photos, 2 per page: the last page is the 2nd
+    assert html.count('class="card-check"') == 1
+    assert "Pagina 2 di 2" in html
+
+
+def _make_backups(db_path, label, n, start=1_000):
+    """n copies with this label and strictly increasing mtimes; returns them oldest first."""
+    import os
+
+    made = []
+    for i in range(n):
+        path = db_path.with_name(f"{db_path.name}.bak-2026121{i % 10}-1200{i:02d}-{label}")
+        path.write_bytes(b"x")
+        os.utime(path, (start + i, start + i))
+        made.append(path)
+    return made
+
+
+def test_only_the_newest_copies_of_one_label_are_kept(tmp_path):
+    db_path = tmp_path / "catalog.db"
+    pre_remove = _make_backups(db_path, "pre-remove", 6)
+    other = _make_backups(db_path, "pre-tags", 4, start=5_000)  # another reason for a copy: never touched
+    gone = db.prune_backups(db_path, "pre-remove", 3)
+    assert set(gone) == set(pre_remove[:3])
+    assert [p.exists() for p in pre_remove] == [False, False, False, True, True, True]
+    assert all(p.exists() for p in other)
+
+
+def test_the_copy_just_made_is_never_pruned_even_with_keep_zero(tmp_path):
+    db_path = tmp_path / "catalog.db"
+    copies = _make_backups(db_path, "pre-remove", 3)
+    db.prune_backups(db_path, "pre-remove", 0, keep_also=copies[0])
+    assert [p.exists() for p in copies] == [True, False, False]
+
+
+def test_the_catalog_itself_and_unlike_names_are_not_prune_candidates(tmp_path):
+    db_path = tmp_path / "catalog.db"
+    db_path.write_bytes(b"catalog")
+    stray = tmp_path / "catalog.db.bak-notes-pre-remove.txt"
+    stray.write_bytes(b"mine")
+    _make_backups(db_path, "pre-remove", 2)
+    db.prune_backups(db_path, "pre-remove", 0)
+    assert db_path.exists() and stray.exists()
+
+
+def test_removing_again_and_again_keeps_only_the_last_few_safety_copies(client, cat, monkeypatch):
+    monkeypatch.setattr(config, "REMOVE_BACKUPS_KEPT", 2)
+    app, folder, ids, db_path = cat
+    conn = db.connect(db_path)
+    more = []
+    for i in range(8):
+        more.append(db.insert_image(conn, {"path": f"/p/{i}.jpg", "file_hash": f"x{i}", "file_size": 1, "mtime": 1.0,
+                                           "added_at": "x", "updated_at": "x", "tags_status": "done"}))
+    conn.close()
+    for i in range(0, 8, 2):  # four removals of two photos
+        client.post("/remove-selected", data={"ids": f"{more[i]},{more[i + 1]}", "expected": "2"})
+    assert len(backups(db_path)) == 2

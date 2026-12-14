@@ -340,6 +340,9 @@ def create_app(db_path: Path) -> Flask:
         count_sql = f"SELECT COUNT(*) AS n FROM images WHERE {where}"
         total = conn.execute(count_sql, params).fetchone()["n"]
 
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        page = min(page, total_pages)  # a link to a page that emptied (photos removed) lands on the last one
+
         offset = (page - 1) * page_size
         list_sql = (
             f"SELECT id, path FROM images WHERE {where} "
@@ -347,8 +350,6 @@ def create_app(db_path: Path) -> Flask:
             "LIMIT ? OFFSET ?"
         )
         rows = conn.execute(list_sql, [*params, page_size, offset]).fetchall()
-
-        total_pages = max(1, (total + page_size - 1) // page_size)
 
         # The filters without the page: what "all the results" means for the selection.
         filter_qs = urlencode([(k, v) for k, v in request.args.items(multi=True) if k != "page"])
@@ -777,7 +778,9 @@ def create_app(db_path: Path) -> Flask:
             )
             where, params, _ = _parse_filters(args)
             return conn.execute(f"SELECT id, path, file_hash FROM images WHERE {where}", params).fetchall(), True
-        ids = list(dict.fromkeys(int(n) for n in re.findall(r"\d+", request.values.get("ids", ""))))
+        ids = list(dict.fromkeys(
+            n for n in (int(d) for d in re.findall(r"\d+", request.values.get("ids", ""))) if n <= 2**63 - 1
+        ))  # SQLite integers stop at 2**63-1: anything bigger is no id (and would raise)
         rows = []
         for start in range(0, len(ids), 500):  # SQLite's limit on `?` parameters
             chunk = ids[start:start + 500]
@@ -819,6 +822,7 @@ def create_app(db_path: Path) -> Flask:
                 backup = db.backup_catalog(conn, Path(app.config["DB_PATH"]), "pre-remove")
             except (OSError, sqlite3.Error) as exc:
                 return _file_error(FileChangeError("backup_failed", str(exc)), status=500)
+            db.prune_backups(Path(app.config["DB_PATH"]), "pre-remove", config.REMOVE_BACKUPS_KEPT, keep_also=backup)
         photoedit.remove_many_from_catalog(conn, rows)
         lang = current_lang()
         return _result(
