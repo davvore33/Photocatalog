@@ -1,5 +1,6 @@
 import argparse
 import logging
+import math
 import os
 import socket
 import sys
@@ -121,8 +122,11 @@ def cmd_scan(args: argparse.Namespace) -> int:
             for path in summary.skipped:
                 print(f"    skipped: {path}")
         if not args.no_scan and config.BURST_AUTO:
-            found = bursts.refresh(conn)  # derived data, written where it changed: no safety copy needed
-            print(f"  bursts: {len(found.bursts)} ({found.files_in_bursts} files); see them with `photocatalog serve`")
+            found = bursts.auto_refresh(conn)  # derived, written where it changed: no safety copy; never stops the scan
+            if found is None:
+                print("  bursts: not refreshed (see the log); `photocatalog bursts detect --apply` can")
+            else:
+                print(f"  bursts: {len(found.bursts)} ({found.files_in_bursts} files); see them with `photocatalog serve`")
 
         if not args.no_tag:
             where = f" through {config.PROVIDER_URL}" if config.PROVIDER_KIND == "openai" else ""
@@ -456,8 +460,8 @@ def cmd_bursts(args: argparse.Namespace) -> int:
             return 0
 
         gap = args.gap if args.gap is not None else config.BURST_GAP_SECONDS
-        if gap <= 0:
-            print("error: --gap must be more than 0 seconds", file=sys.stderr)
+        if not (math.isfinite(gap) and gap > 0):
+            print("error: --gap must be a number of seconds more than 0", file=sys.stderr)
             return 1
         plan = bursts.plan_detection(conn, gap)
         print(f"Photos with a camera model and a time: {plan.considered}  ({plan.skipped} left out: no camera or no usable time)")

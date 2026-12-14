@@ -10,14 +10,24 @@ them apart from a RAW+JPEG pair.
 The result is derived data (INV-4): `images.burst_id`, the same number on every photo of a burst
 (the smallest image id in it). `plan_detection` writes nothing; `apply_plan` changes only the rows
 whose number differs; `clear` forgets all of it. Nothing here chooses a "best" frame.
+
+An export or a copy of a photo (`IMG_0001-Edit.jpg`, `IMG_0001 copy.jpg`, `IMG_0001_1.jpg`) has
+the second of its original and a different name, so it would look like a second frame of a burst.
+A name that continues another one after a separator (a space, `-`, `_`, `~`...) is therefore
+folded into that shot. A name that continues it with a letter or a digit is not (`DSC0001` and
+`DSC00010` are two shots). Cameras that number their burst frames with such a suffix on the
+second frame onwards would lose one frame of the shot: an accepted limit.
 """
 
+import logging
 import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime
 
 from . import config
+
+logger = logging.getLogger(__name__)
 
 _TIME_RE = re.compile(r"^\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}$")
 
@@ -57,6 +67,22 @@ def _stem(path: str) -> str:
     return (name.rsplit(".", 1)[0] if "." in name else name).casefold()
 
 
+def _fold_stems(stems) -> dict[str, str]:
+    """For the names of the files shot in one second by one camera: each name mapped to the
+    shortest name it continues after a separator (itself when it continues none)."""
+    ordered = sorted(set(stems), key=lambda s: (len(s), s))
+    root: dict[str, str] = {}
+    for stem in ordered:
+        root[stem] = stem
+        for other in ordered:
+            if len(other) >= len(stem):
+                break
+            if stem.startswith(other) and not stem[len(other)].isalnum():
+                root[stem] = root[other]
+                break
+    return root
+
+
 def _parse_time(text: str | None) -> datetime | None:
     if not text or not _TIME_RE.match(text):
         return None
@@ -70,7 +96,7 @@ def plan_detection(conn: sqlite3.Connection, gap: float | None = None) -> Plan:
     """Work out the bursts of the whole catalog. Reads only the camera, time and path columns."""
     gap = config.BURST_GAP_SECONDS if gap is None else gap
     plan = Plan()
-    shots: dict[tuple, Shot] = {}
+    files: dict[tuple, list] = {}  # (camera, second) -> [(stem, id, path)]
     for row in conn.execute("SELECT id, path, exif_camera_model, exif_datetime_original FROM images"):
         camera = (row["exif_camera_model"] or "").strip()
         when = _parse_time(row["exif_datetime_original"])
@@ -78,10 +104,14 @@ def plan_detection(conn: sqlite3.Connection, gap: float | None = None) -> Plan:
             plan.skipped += 1
             continue
         plan.considered += 1
-        stem = _stem(row["path"])
-        shot = shots.setdefault((camera, when, stem), Shot(camera, when, stem))
-        shot.ids.append(row["id"])
-        shot.paths.append(row["path"])
+        files.setdefault((camera, when), []).append((_stem(row["path"]), row["id"], row["path"]))
+    shots: dict[tuple, Shot] = {}
+    for (camera, when), members in files.items():
+        root = _fold_stems(stem for stem, _, _ in members)
+        for stem, image_id, path in members:
+            shot = shots.setdefault((camera, when, root[stem]), Shot(camera, when, root[stem]))
+            shot.ids.append(image_id)
+            shot.paths.append(path)
     plan.shots = len(shots)
 
     current: list[Shot] = []
@@ -127,6 +157,20 @@ def refresh(conn: sqlite3.Connection) -> Plan:
     return plan
 
 
+def auto_refresh(conn: sqlite3.Connection) -> Plan | None:
+    """What a scan, a removal or a date edit calls: `refresh` when `config.BURST_AUTO` is on, and
+    a failure is logged and swallowed. Bursts are derived data nobody asked for at that moment, so
+    a locked database must not stop a scan before its tagging, or fail a removal. None when it
+    did not run or failed."""
+    if not config.BURST_AUTO:
+        return None
+    try:
+        return refresh(conn)
+    except Exception:  # noqa: BLE001
+        logger.warning("could not refresh the bursts; `photocatalog bursts detect --apply` can", exc_info=True)
+        return None
+
+
 def clear(conn: sqlite3.Connection) -> int:
     cursor = conn.execute("UPDATE images SET burst_id = NULL WHERE burst_id IS NOT NULL")
     conn.commit()
@@ -136,24 +180,38 @@ def clear(conn: sqlite3.Connection) -> int:
 def collapse_shots(rows) -> list[list]:
     """Rows (id, path, exif_datetime_original...) grouped into shots, in order: the RAW and the
     JPEG of one press of the shutter come out together."""
+    rows = list(rows)
+    root: dict[str | None, dict[str, str]] = {}
+    for when in {r["exif_datetime_original"] for r in rows}:
+        root[when] = _fold_stems(_stem(r["path"]) for r in rows if r["exif_datetime_original"] == when)
     shots: dict[tuple, list] = {}
     for row in rows:
-        shots.setdefault((row["exif_datetime_original"], _stem(row["path"])), []).append(row)
+        when = row["exif_datetime_original"]
+        shots.setdefault((when, root[when][_stem(row["path"])]), []).append(row)
     return [sorted(members, key=lambda r: r["path"]) for members in shots.values()]
 
 
 def exposure_summary(exif: dict | None) -> dict:
     """What the EXIF says about how the frame was taken, to choose by hand: shutter, aperture, ISO,
-    and `slow` when the shutter is slower than 1 / (35 mm-equivalent focal length), the old rule of
-    thumb for hand-held shake. A hint, never a verdict: it knows nothing of the subject's motion."""
+    and `slow` when the shutter is slower than 1 / focal length, the old rule of thumb for hand-held
+    shake. The focal length is the 35 mm-equivalent when the file has it; else the plain one, which
+    is right on a full-frame body and too lenient on a smaller sensor (a crop-sensor photo with no
+    equivalent in its EXIF can be slow without being flagged). A hint, never a verdict: it knows
+    nothing of the subject's motion."""
     exif = (exif or {}).get("Exif") or {}
 
-    def number(key: str):
-        value = exif.get(key)
-        return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+    def number(*keys: str):
+        for key in keys:
+            value = exif.get(key)
+            if isinstance(value, (list, tuple)) and value:  # some writers store several values
+                value = value[0]
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+                return value
+        return None
 
-    shutter, aperture, iso = number("ExposureTime"), number("FNumber"), number("ISOSpeedRatings")
-    focal = number("FocalLengthIn35mmFilm") or number("FocalLength")
+    shutter, aperture = number("ExposureTime"), number("FNumber")
+    iso = number("ISOSpeedRatings", "PhotographicSensitivity", "ISOSpeed")
+    focal = number("FocalLengthIn35mmFilm", "FocalLength")
     return {
         "shutter": f"1/{round(1 / shutter)}" if shutter and shutter < 0.5 else (f"{shutter:g} s" if shutter else None),
         "aperture": f"f/{aperture:g}" if aperture else None,

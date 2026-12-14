@@ -161,7 +161,8 @@ def _insert_duplicate(
     now = _now()
     fields = {key: original[key] for key in original.keys() if key != "id"}
     fields.update(
-        path=path_str, file_size=size, mtime=mtime, added_at=now, updated_at=now
+        path=path_str, file_size=size, mtime=mtime, added_at=now, updated_at=now,
+        burst_id=None,  # derived: the copy is placed by the next detection, not by its original
     )
     new_id = db.insert_image(conn, fields)
     db.set_tags(conn, new_id, db.get_tags_for_image(conn, original["id"]))

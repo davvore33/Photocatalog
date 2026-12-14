@@ -127,8 +127,9 @@ def load(path: Path | None = None) -> dict:
         _check_strings(data.get("scan", {}).get("exclude", []), "scan.exclude", pairs=False)
         if any(not p.strip().strip("/\\") for p in data.get("scan", {}).get("exclude", [])):
             raise ProfileError("scan.exclude has an empty pattern, which would leave out everything")
-        if data.get("bursts", {}).get("gap_seconds", 1) <= 0:
-            raise ProfileError("'bursts.gap_seconds' must be more than 0")
+        gap = data.get("bursts", {}).get("gap_seconds", 1)
+        if not (math.isfinite(gap) and gap > 0):  # TOML allows nan and inf
+            raise ProfileError("'bursts.gap_seconds' must be a number of seconds more than 0")
         if "sources" in data.get("dates", {}) and not data["dates"]["sources"]:
             raise ProfileError("'dates.sources' is empty; list at least one source, or leave the setting out")
         _check_strings(data.get("tags", {}).get("aliases", {}), "tags.aliases", pairs=True)

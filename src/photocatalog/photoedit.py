@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, db, filemods, scanner, tags
+from . import bursts, config, db, filemods, scanner, tags
 from .filemods import FileChangeError
 from .hashing import sha256_file, stat_fingerprint
 
@@ -66,6 +66,7 @@ def remove_from_catalog(conn: sqlite3.Connection, row: sqlite3.Row) -> None:
     scanner._drop_thumbnail_if_unused(conn, row["file_hash"])
     db.remember_removed(conn, row["path"], _now())
     logger.info("removed from the catalog (file kept): %s", row["path"])
+    bursts.auto_refresh(conn)  # a burst that lost a shot may be none any more
 
 
 def remove_many_from_catalog(conn: sqlite3.Connection, rows) -> int:
@@ -85,6 +86,7 @@ def remove_many_from_catalog(conn: sqlite3.Connection, rows) -> int:
     for file_hash in {row["file_hash"] for row in rows}:
         scanner._drop_thumbnail_if_unused(conn, file_hash)
     logger.info("removed %d photos from the catalog (files kept)", len(rows))
+    bursts.auto_refresh(conn)
     return len(rows)
 
 
@@ -99,6 +101,7 @@ def delete_photo(conn: sqlite3.Connection, row: sqlite3.Row) -> None:
     db.delete_image(conn, row["id"])
     scanner._drop_thumbnail_if_unused(conn, row["file_hash"])
     logger.info("moved to the Trash and removed from the catalog: %s", row["path"])
+    bursts.auto_refresh(conn)
 
 
 # ---- editing -----------------------------------------------------------------------------------
@@ -184,7 +187,8 @@ def apply_edit(conn: sqlite3.Connection, row: sqlite3.Row, plan: EditPlan) -> No
     # Whatever happens next, the file now holds the date and tags: the catalog must say so too.
     fields: dict = {"updated_at": _now()}
     if plan.date_new is not None:
-        fields.update(exif_datetime_original=plan.date_new, date_inferred=None, date_source=None)  # INV-4
+        fields.update(exif_datetime_original=plan.date_new, date_inferred=None, date_source=None,  # INV-4
+                      burst_id=None)  # a new time may put the photo in another burst, or none
     reread_error: str | None = None
     try:
         size, mtime = stat_fingerprint(path)
@@ -202,6 +206,8 @@ def apply_edit(conn: sqlite3.Connection, row: sqlite3.Row, plan: EditPlan) -> No
     db.update_image(conn, row["id"], fields)
     if plan.tags_new is not None:
         db.set_tags(conn, row["id"], plan.tags_new)
+    if plan.date_new is not None:
+        bursts.auto_refresh(conn)
     if reread_error is not None:  # the row keeps its old fingerprint: a scan re-reads the file
         raise FileChangeError("reread_failed", reread_error)
     scanner._drop_thumbnail_if_unused(conn, row["file_hash"])

@@ -323,3 +323,233 @@ def test_the_profile_sets_the_gap_and_the_automatic_run(tmp_path):
 def test_a_wrong_bursts_setting_is_refused(tmp_path, text, needle):
     with pytest.raises(profile.ProfileError, match=needle):
         profile.load(_profile(tmp_path, text))
+
+
+# ---- code review of PR #11 -----------------------------------------------------------------------
+
+
+def test_an_export_or_a_copy_is_not_a_second_frame(conn):
+    for name in ("IMG_0001.ARW", "IMG_0001-Edit.jpg", "IMG_0001 copy.jpg", "IMG_0001_1.jpg", "IMG_0001~2.jpg"):
+        _add(conn, f"/a/{name}", "2026:01:01 10:00:00")
+    plan = bursts.plan_detection(conn)
+    assert plan.shots == 1 and plan.bursts == [] and plan.considered == 5
+
+
+def test_real_frames_next_to_an_export_still_make_a_burst(conn):
+    _add(conn, "/a/_DSC0001.ARW", "2026:01:01 10:00:00")
+    _add(conn, "/a/_DSC0001-Edit.jpg", "2026:01:01 10:00:00")
+    _add(conn, "/a/_DSC0002.ARW", "2026:01:01 10:00:01")
+    (burst,) = bursts.plan_detection(conn).bursts
+    assert len(burst) == 2 and sum(len(s.ids) for s in burst) == 3
+
+
+def test_a_name_that_continues_with_a_letter_or_a_digit_is_another_shot(conn):
+    for name in ("DSC0001.JPG", "DSC00010.JPG", "DSC0001b.JPG"):
+        _add(conn, "/a/" + name, "2026:01:01 10:00:00")
+    assert bursts.plan_detection(conn).shots == 3
+
+
+def test_folding_goes_to_the_shortest_name_it_continues():
+    root = bursts._fold_stems(["img_1", "img_1-edit", "img_1-edit-2", "other"])
+    assert root == {"img_1": "img_1", "img_1-edit": "img_1", "img_1-edit-2": "img_1", "other": "other"}
+
+
+def test_an_export_in_another_second_is_not_folded(conn):
+    _add(conn, "/a/IMG_0001.JPG", "2026:01:01 10:00:00")
+    _add(conn, "/a/IMG_0001-Edit.jpg", "2026:01:01 10:00:02")  # a different second: a different shot
+    assert len(bursts.plan_detection(conn).bursts) == 1
+
+
+def test_the_page_folds_them_too():
+    rows = [{"id": i, "path": p, "exif_datetime_original": "2026:01:01 10:00:00"} for i, p in
+            enumerate(("/a/IMG_1.ARW", "/a/IMG_1.JPG", "/a/IMG_1-Edit.jpg"))]
+    assert len(bursts.collapse_shots(rows)) == 1
+
+
+# a date edit moves a photo to another time: its burst must follow --------------------------------
+
+
+def _two_jpegs(tmp_path, monkeypatch):
+    from jpeg_helpers import exif_with, make_jpeg
+
+    monkeypatch.setattr(config, "FILES_ALLOW_CHANGES", True)
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    for n in range(2):
+        make_jpeg(folder / f"_DSC000{n}.jpg", {**exif_with(f"2020:01:01 10:00:0{n}".encode()), "0th": {272: CAM.encode()}})
+    c = db.connect(tmp_path / "catalog.db")
+    scanner.scan_stage_a(c, folder, scanner.ScanSummary())
+    assert len(bursts.refresh(c).bursts) == 1
+    return c, folder
+
+
+def test_editing_the_date_of_a_frame_takes_it_out_of_its_burst(tmp_path, monkeypatch):
+    from photocatalog import photoedit
+
+    c, folder = _two_jpegs(tmp_path, monkeypatch)
+    row = db.get_image_by_path(c, str((folder / "_DSC0001.jpg").resolve()))
+    photoedit.apply_edit(c, row, photoedit.plan_edit(c, row, "2019-05-06", ""))
+    assert set(burst_ids(c).values()) == {None}  # the other frame is alone now: no burst left
+    c.close()
+
+
+def test_with_the_automatic_run_off_an_edited_frame_still_loses_its_number(tmp_path, monkeypatch):
+    from photocatalog import photoedit
+
+    c, folder = _two_jpegs(tmp_path, monkeypatch)
+    monkeypatch.setattr(config, "BURST_AUTO", False)
+    row = db.get_image_by_path(c, str((folder / "_DSC0001.jpg").resolve()))
+    photoedit.apply_edit(c, row, photoedit.plan_edit(c, row, "2019-05-06", ""))
+    numbers_ = burst_ids(c)
+    assert numbers_[str((folder / "_DSC0001.jpg").resolve())] is None  # reset, not left in the old burst
+    c.close()
+
+
+# removing a shot must not leave a "burst" of one ------------------------------------------------
+
+
+def _three_frames(conn):
+    ids = [_add(conn, f"/a/_DSC000{n}.JPG", f"2026:01:01 10:00:0{n}") for n in range(3)]
+    bursts.refresh(conn)
+    return ids
+
+
+def test_removing_from_the_catalog_refreshes_the_bursts(conn):
+    from photocatalog import photoedit
+
+    ids = _three_frames(conn)
+    photoedit.remove_from_catalog(conn, db.get_image(conn, ids[0]))
+    assert set(burst_ids(conn).values()) == {ids[1]}  # two frames left: still a burst, renumbered
+    photoedit.remove_from_catalog(conn, db.get_image(conn, ids[1]))
+    assert set(burst_ids(conn).values()) == {None}  # one frame left: none
+
+
+def test_removing_a_selection_refreshes_the_bursts(conn):
+    from photocatalog import photoedit
+
+    ids = _three_frames(conn)
+    photoedit.remove_many_from_catalog(conn, [db.get_image(conn, i) for i in ids[:2]])
+    assert set(burst_ids(conn).values()) == {None}
+
+
+def test_moving_a_file_to_the_trash_refreshes_the_bursts(conn, tmp_path, monkeypatch):
+    from photocatalog import filemods, photoedit
+
+    monkeypatch.setattr(config, "FILES_ALLOW_CHANGES", True)
+    monkeypatch.setattr(filemods, "move_to_trash", lambda path: None)
+    folder = tmp_path / "t"
+    folder.mkdir()
+    ids = []
+    for n in range(2):
+        (folder / f"_DSC000{n}.JPG").write_bytes(b"x")
+        ids.append(_add(conn, str(folder / f"_DSC000{n}.JPG"), f"2026:01:01 10:00:0{n}"))
+    bursts.refresh(conn)
+    photoedit.delete_photo(conn, db.get_image(conn, ids[0]))
+    assert set(burst_ids(conn).values()) == {None}
+
+
+def test_with_the_automatic_run_off_a_removal_leaves_the_numbers_alone(conn, monkeypatch):
+    from photocatalog import photoedit
+
+    ids = _three_frames(conn)
+    monkeypatch.setattr(config, "BURST_AUTO", False)
+    photoedit.remove_from_catalog(conn, db.get_image(conn, ids[0]))
+    assert set(burst_ids(conn).values()) == {ids[0]}  # the user turned it off: `bursts detect` is theirs
+
+
+# a failing refresh must never take the job down with it ----------------------------------------
+
+
+def _locked(*args, **kwargs):
+    raise sqlite3.OperationalError("database is locked")
+
+
+def test_a_failing_refresh_is_swallowed_and_logged(conn, monkeypatch, caplog):
+    monkeypatch.setattr(bursts, "refresh", _locked)
+    assert bursts.auto_refresh(conn) is None
+    assert "could not refresh the bursts" in caplog.text
+
+
+def test_a_scan_goes_on_when_the_burst_refresh_fails(tmp_path, monkeypatch, capsys):
+    from jpeg_helpers import exif_with, make_jpeg
+
+    monkeypatch.setattr(bursts, "refresh", _locked)
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    make_jpeg(folder / "a.jpg", exif_with(b"2020:01:01 10:00:00"))
+    assert cli.main(["scan", str(folder), "--db", str(tmp_path / "c.db"), "--no-tag"]) == 0
+    assert "bursts: not refreshed" in capsys.readouterr().out
+    with db.open_db(tmp_path / "c.db") as c:
+        assert c.execute("SELECT COUNT(*) FROM images").fetchone()[0] == 1
+
+
+def test_a_removal_does_not_fail_because_the_burst_refresh_does(conn, monkeypatch):
+    from photocatalog import photoedit
+
+    ids = _three_frames(conn)
+    monkeypatch.setattr(bursts, "refresh", _locked)
+    photoedit.remove_from_catalog(conn, db.get_image(conn, ids[0]))
+    assert conn.execute("SELECT COUNT(*) FROM images").fetchone()[0] == 2
+
+
+def test_a_browser_scan_tags_even_when_the_burst_refresh_fails(tmp_path, monkeypatch):
+    from unittest.mock import patch
+
+    from jpeg_helpers import make_jpeg
+    from test_jobs import _wait_until_idle_or_done
+    from photocatalog.viewer import jobs
+
+    monkeypatch.setattr(bursts, "refresh", _locked)
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    make_jpeg(folder / "a.jpg")
+    with patch("photocatalog.vision.generate_tags", return_value=(["test"], "{}")):
+        assert jobs.start_scan(tmp_path / "catalog.db", folder, "fake-model") is True
+        status = _wait_until_idle_or_done()
+    assert status["status"] == "done" and status["counts"]["tagged"] == 1  # stage B ran after the failed refresh
+
+
+# an extra copy is placed by the next detection, not by its original -----------------------------
+
+
+def test_an_extra_copy_does_not_inherit_the_burst_of_its_original(tmp_path):
+    from jpeg_helpers import make_jpeg
+
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    make_jpeg(folder / "a.jpg")
+    c = db.connect(tmp_path / "catalog.db")
+    scanner.scan_stage_a(c, folder, scanner.ScanSummary())
+    c.execute("UPDATE images SET burst_id = 5")
+    c.commit()
+    (folder / "copy.jpg").write_bytes((folder / "a.jpg").read_bytes())  # same content: an extra copy
+    scanner.scan_stage_a(c, folder, scanner.ScanSummary())
+    numbers_ = {r["path"].rsplit("/", 1)[1]: r["burst_id"] for r in c.execute("SELECT path, burst_id FROM images")}
+    assert numbers_ == {"a.jpg": 5, "copy.jpg": None}
+    c.close()
+
+
+# nan and inf are not a gap --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_the_profile_refuses_a_gap_that_is_not_a_finite_number(tmp_path, value):
+    with pytest.raises(profile.ProfileError, match="more than 0"):
+        profile.load(_profile(tmp_path, f"[bursts]\ngap_seconds = {value}\n"))
+
+
+@pytest.mark.parametrize("value", ["nan", "inf"])
+def test_the_command_refuses_a_gap_that_is_not_a_finite_number(catalog, capsys, value):
+    assert cli.main(["bursts", "detect", "--db", str(catalog), "--gap", value]) == 1
+    assert "more than 0" in capsys.readouterr().err
+    assert numbers(catalog) == [None] * 4
+
+
+# what the EXIF says -------------------------------------------------------------------------
+
+
+def test_iso_is_read_from_a_list_and_from_the_newer_tags():
+    assert bursts.exposure_summary(exif(ISOSpeedRatings=[800, 0]))["iso"] == "ISO 800"
+    assert bursts.exposure_summary(exif(PhotographicSensitivity=1600))["iso"] == "ISO 1600"
+    assert bursts.exposure_summary(exif(ISOSpeed=3200))["iso"] == "ISO 3200"
+    assert bursts.exposure_summary(exif(ISOSpeedRatings=100, ISOSpeed=3200))["iso"] == "ISO 100"  # the usual tag first
