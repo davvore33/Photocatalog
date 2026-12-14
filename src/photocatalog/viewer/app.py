@@ -15,7 +15,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse
 from werkzeug.datastructures import MultiDict
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_file, url_for
 
-from .. import config, db, filemods, logging_setup, photoedit, providers, thumbnails
+from .. import bursts, config, db, filemods, logging_setup, photoedit, providers, thumbnails
 from ..filemods import FileChangeError
 from . import i18n, jobs
 
@@ -34,6 +34,8 @@ FILE_ERROR_CODES = (
 
 # Removing more photos than this at once from the grid needs a ticked confirmation as well.
 BULK_CONFIRM_ABOVE = 50
+
+BURSTS_PER_PAGE = 10
 
 ORIENTATIONS = ("landscape", "portrait", "square")
 
@@ -151,6 +153,9 @@ def _parse_filters(args) -> tuple[str, list, dict]:
     date_to = args.get("to", "").strip()
     nodate = args.get("nodate", "").strip() == "1"
     inferred = args.get("inferred", "").strip() == "1"
+    burst = args.get("burst", "").strip()  # "1": photos in any burst; a number: that burst only
+    if burst != "1" and not re.fullmatch(r"[0-9]{1,18}", burst):
+        burst = ""
 
     clauses = ["1=1"]
     params: list = []
@@ -205,6 +210,11 @@ def _parse_filters(args) -> tuple[str, list, dict]:
         clauses.append(f"NOT {_DATE_OK}")
     if inferred:
         clauses.append(_GUESSED)
+    if burst == "1":
+        clauses.append("images.burst_id IS NOT NULL")
+    elif burst:
+        clauses.append("images.burst_id = ?")
+        params.append(int(burst))
 
     filters = {
         "tags": tags_selected,
@@ -218,6 +228,7 @@ def _parse_filters(args) -> tuple[str, list, dict]:
         # A string, not a bool: filters go straight into url_for(), and "False" would read as set.
         "nodate": "1" if nodate else "",
         "inferred": "1" if inferred else "",
+        "burst": burst,  # a string too, for url_for()
     }
     return " AND ".join(clauses), params, filters
 
@@ -366,6 +377,70 @@ def create_app(db_path: Path) -> Flask:
             filtered=any(v for k, v in filters.items() if k != "tag_mode"),
             back_qs=request.query_string.decode(),
             **_filter_options(conn),
+        )
+
+    @app.route("/bursts")
+    def bursts_page():
+        """The bursts found in the catalog (bursts.py), one block per burst with its shots side by
+        side and what the EXIF says about each, to choose by hand. Nothing here picks a winner."""
+        conn = get_conn()
+        sort = "size" if request.args.get("sort") == "size" else "date"
+        page = max(1, request.args.get("page", 1, type=int))
+        per_page = BURSTS_PER_PAGE
+        total = conn.execute(
+            "SELECT COUNT(*) FROM (SELECT burst_id FROM images WHERE burst_id IS NOT NULL "
+            "GROUP BY burst_id HAVING COUNT(*) > 1)"
+        ).fetchone()[0]
+        total_pages = max(1, (total + per_page - 1) // per_page)
+        page = min(page, total_pages)
+        order = "files DESC, first DESC, burst_id DESC" if sort == "size" else "first DESC, burst_id DESC"
+        heads = conn.execute(
+            "SELECT burst_id, COUNT(*) AS files, MIN(exif_datetime_original) AS first, "
+            "MAX(exif_datetime_original) AS last, MIN(exif_camera_model) AS camera "
+            f"FROM images WHERE burst_id IS NOT NULL GROUP BY burst_id HAVING COUNT(*) > 1 "
+            f"ORDER BY {order} LIMIT ? OFFSET ?",
+            (per_page, (page - 1) * per_page),
+        ).fetchall()
+        members: dict[int, list] = {}
+        if heads:
+            ids = [h["burst_id"] for h in heads]
+            for row in conn.execute(
+                "SELECT id, path, burst_id, exif_datetime_original, exif_json FROM images "
+                f"WHERE burst_id IN ({','.join('?' * len(ids))}) ORDER BY exif_datetime_original, path",
+                ids,
+            ):
+                members.setdefault(row["burst_id"], []).append(row)
+
+        def day(text: str | None) -> str:
+            return (text or "").replace(":", "-", 2)
+
+        groups = []
+        for head in heads:
+            shots = []
+            for shot in bursts.collapse_shots(members.get(head["burst_id"], [])):
+                first = shot[0]
+                try:
+                    exif = json.loads(first["exif_json"]) if first["exif_json"] else {}
+                except ValueError:
+                    exif = {}
+                shots.append({
+                    "id": first["id"], "name": Path(first["path"]).name,
+                    "kinds": "+".join(sorted({Path(r["path"]).suffix.lstrip(".").upper() for r in shot})),
+                    **bursts.exposure_summary(exif),
+                })
+            first_t, last_t = day(head["first"]), day(head["last"])
+            if first_t == last_t:
+                when = first_t
+            elif first_t[:10] == last_t[:10]:
+                when = f"{first_t} – {last_t[11:]}"  # the same day: the end needs only the time
+            else:
+                when = f"{first_t} – {last_t}"
+            groups.append({
+                "id": head["burst_id"], "camera": head["camera"], "files": head["files"],
+                "shots": shots, "when": when,
+            })
+        return render_template(
+            "bursts.html", groups=groups, total=total, page=page, total_pages=total_pages, sort=sort,
         )
 
     @app.route("/folders")

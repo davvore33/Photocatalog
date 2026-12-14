@@ -82,6 +82,10 @@ SAMPLE_PHOTOS = 3  # photos tagged first to measure speed and tokens before the 
 # more microphones and banners, so a profile's `[tagging] model` overrides the default.
 MODELS_BY_SPEED = ("gemma3:4b", "qwen3-vl:8b-instruct", "qwen3-vl:8b")
 DEFAULT_VISION_MODEL = MODELS_BY_SPEED[0]
+# Bursts (bursts.py): shots of one camera no more than this many seconds apart belong together.
+# The profile's `[bursts]` can change both; BURST_AUTO runs the detection at the end of a scan.
+BURST_GAP_SECONDS = 3.0
+BURST_AUTO = True
 REMOVE_BACKUPS_KEPT = 3  # safety copies kept from removing selections in the grid; older ones are deleted
 MODEL_FROM_PROFILE = False  # True when the profile's `[tagging] model` chose it: then it is never swapped
 VISION_TIMEOUT_SECONDS = 600

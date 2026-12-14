@@ -357,6 +357,7 @@ def scan_stage_a(
                 # (the new one may even carry a real date); `dates infer` can make it afresh.
                 "date_inferred": None,
                 "date_source": None,
+                "burst_id": None,  # its time may have changed: detection groups it again
             }
             db.update_image(conn, existing["id"], fields)
             _drop_thumbnail_if_unused(conn, existing["file_hash"])

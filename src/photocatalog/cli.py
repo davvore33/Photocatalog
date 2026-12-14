@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import config, dates, db, estimate, exif_extract, keystore, logging_setup, profile, providers, scanner, tags, vision
+from . import bursts, config, dates, db, estimate, exif_extract, keystore, logging_setup, profile, providers, scanner, tags, vision
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +120,9 @@ def cmd_scan(args: argparse.Namespace) -> int:
         if summary.skipped:
             for path in summary.skipped:
                 print(f"    skipped: {path}")
+        if not args.no_scan and config.BURST_AUTO:
+            found = bursts.refresh(conn)  # derived data, written where it changed: no safety copy needed
+            print(f"  bursts: {len(found.bursts)} ({found.files_in_bursts} files); see them with `photocatalog serve`")
 
         if not args.no_tag:
             where = f" through {config.PROVIDER_URL}" if config.PROVIDER_KIND == "openai" else ""
@@ -432,6 +435,48 @@ def cmd_tags(args: argparse.Namespace) -> int:
     return 0
 
 
+def _burst_line(burst) -> str:
+    first, last = burst[0].when, burst[-1].when
+    end = last.strftime("%H:%M:%S") if first.date() == last.date() else last.strftime("%Y-%m-%d %H:%M:%S")
+    folder = burst[0].paths[0].replace("\\", "/").rsplit("/", 1)[0]
+    return f"  {len(burst):3d} shots  {burst[0].camera}  {first:%Y-%m-%d %H:%M:%S} -> {end}  {folder}"
+
+
+def cmd_bursts(args: argparse.Namespace) -> int:
+    db_path = Path(args.db).expanduser()
+    if not db_path.exists():
+        print(f"error: {db_path} does not exist", file=sys.stderr)
+        return 1
+
+    with db.open_db(db_path) as conn:
+        if args.bursts_command == "clear":
+            backup = _backup_catalog(conn, db_path)
+            n = bursts.clear(conn)
+            print(f"Cleared the burst number of {n} photos (nothing else touched; backup: {backup})")
+            return 0
+
+        gap = args.gap if args.gap is not None else config.BURST_GAP_SECONDS
+        if gap <= 0:
+            print("error: --gap must be more than 0 seconds", file=sys.stderr)
+            return 1
+        plan = bursts.plan_detection(conn, gap)
+        print(f"Photos with a camera model and a time: {plan.considered}  ({plan.skipped} left out: no camera or no usable time)")
+        print(f"Shots (a RAW+JPEG pair counts once): {plan.shots}")
+        print(f"Bursts (shots of one camera at most {gap:g} s apart): {len(plan.bursts)}, with {plan.files_in_bursts} photos")
+        print("  by size: " + "   ".join(f"{k} shots: {v}" for k, v in plan.size_classes().items()))
+        if plan.bursts:
+            print("Largest:")
+            for burst in sorted(plan.bursts, key=len, reverse=True)[:5]:
+                print(_burst_line(burst))
+        if not args.apply:
+            print("Dry run. Re-run with --apply to store them (the catalog is backed up first); a scan keeps them up to date.")
+            return 0
+        backup = _backup_catalog(conn, db_path)
+        changed = bursts.apply_plan(conn, plan)
+        print(f"Stored: {changed} photos changed. Backup: {backup}")
+    return 0
+
+
 def cmd_dates(args: argparse.Namespace) -> int:
     db_path = Path(args.db).expanduser()
     if not db_path.exists():
@@ -639,6 +684,18 @@ def build_parser() -> argparse.ArgumentParser:
     clear_p.add_argument("--source", choices=list(dates.ALL_SOURCES), help="only the guesses from this source")
     clear_p.add_argument("--db", default=str(config.DEFAULT_DB_PATH))
     dates_p.set_defaults(func=cmd_dates)
+
+    bursts_p = subparsers.add_parser("bursts", help="Find bursts (several shots of one camera seconds apart)")
+    bursts_sub = bursts_p.add_subparsers(dest="bursts_command", required=True)
+    detect_p = bursts_sub.add_parser(
+        "detect", help="Group the shots from the camera and the EXIF time, no image read (dry run unless --apply)"
+    )
+    detect_p.add_argument("--gap", type=float, default=None, help="seconds between shots of one burst (default 3, or the profile's)")
+    detect_p.add_argument("--apply", action="store_true")
+    detect_p.add_argument("--db", default=str(config.DEFAULT_DB_PATH))
+    bclear_p = bursts_sub.add_parser("clear", help="Forget the bursts (nothing else is touched)")
+    bclear_p.add_argument("--db", default=str(config.DEFAULT_DB_PATH))
+    bursts_p.set_defaults(func=cmd_bursts)
 
     paths_p = subparsers.add_parser("paths", help="Show where the settings file, catalog, thumbnails and logs are")
     paths_p.set_defaults(func=cmd_paths)

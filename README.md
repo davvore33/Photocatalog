@@ -39,6 +39,8 @@ photocatalog stop                          # stop it (or press "Stop viewer" in 
 photocatalog stats                         # catalog statistics
 photocatalog prune                         # remove entries for files that no longer exist (backs up first)
 photocatalog compact                       # strip unused EXIF blobs from older entries and shrink the DB (backs up first)
+photocatalog bursts detect [--gap S] [--apply]  # find bursts (shots of one camera seconds apart) from the EXIF time and file names; dry run by default
+photocatalog bursts clear                  # forget the bursts (backs up first)
 photocatalog removed [--release PATH]      # photos you took out of the catalog with their file kept; let scans see one again
 photocatalog tags consolidate [--apply]    # merge plural/synonym/spelling variants of tags (dry run by default)
 photocatalog tags merge a b --into c       # fold specific tags into one
@@ -131,6 +133,10 @@ language = "English"       # the language of the tags
 # filename_patterns = ['IMG_(\d{4})(\d\d)(\d\d)']   # groups: year, month, day
 # [dates.cameras]
 # "Canon M50" = "Canon EOS M50"
+
+[bursts]                   # used by `bursts detect` and by every scan
+# gap_seconds = 3.0        # shots of one camera at most this far apart are one burst
+# auto = true              # look for bursts at the end of every scan
 ```
 
 A misspelled or mistyped setting is an error that names it; it is never ignored. Where things live: the data folder is `$PHOTOCATALOG_DATA_DIR` if set, else `data_dir` from the file, else your existing `~/.photocatalog` (an existing catalog is never moved), else the system's own folder (`~/Library/Application Support/Photocatalog` on macOS, `%LOCALAPPDATA%\Photocatalog` on Windows, `~/.local/share/photocatalog` on Linux). `PHOTOCATALOG_CONFIG` points at a settings file elsewhere. [`examples/profile-author.toml`](examples/profile-author.toml) is the setup this project was built around.
@@ -209,6 +215,12 @@ Some files carry no date at all: an export or a messenger stripped the EXIF (on 
 For a folder with no dated photo to learn the camera from (an export folder), tell it: `--camera "Canon M50=Canon EOS M50"` (repeatable; or `[dates.cameras]` in your settings). Filenames in your own style: `filename_patterns` in your settings.
 
 A guess never replaces EXIF: it is stored in `date_inferred` with `date_source` saying how it was found, and the more trusted source wins when two disagree. The viewer files such photos under the guessed date (folders, from/to filters, calendar), the photo page says the date is a guess and where from, a **guessed date** filter (`?inferred=1`, offered from the Folders page with its count) lists just them, and the CSV export has both columns. Photos with neither a date nor a guess stay in the **No date** folder. `photocatalog dates clear [--source S]` forgets the guesses; real dates are never touched, and re-reading a changed file drops the guess made for the old one.
+
+### Bursts
+
+A burst is two or more shots of one camera taken a few seconds apart. `photocatalog bursts detect` finds them **without reading any image**, so it works with the disk or the NAS unplugged: it groups the photos by camera model and EXIF time (a shot's RAW and JPEG, with the same file name and second, count as one shot; a camera writes whole seconds, so the frames of a fast burst share one and are told apart by file name), and chains shots that are at most 3 seconds apart (`--gap`, or `[bursts] gap_seconds`). It prints how many bursts and of what size, and the largest ones; with `--apply` it stores a burst number on each photo (the catalog is backed up first). Every scan, from the terminal or the browser, refreshes them by itself (`[bursts] auto = false` turns that off); that writes only the derived number, only where it changed, so it makes no backup.
+
+The viewer has a **Bursts** page: one block per burst with its shots side by side, the file types of each (a RAW+JPEG pair is one shot), and what the EXIF says about it (shutter, aperture, ISO), with a note when the shutter is slower than 1 / the focal length, the old rule of thumb for hand shake. It is a hint, not a verdict: **the software does not pick the best frame**, you do. "Open these shots in the grid" shows just that burst, where **Select** can tick the ones to take out of the catalog. The grid also has an **Only burst photos** filter (`?burst=1`; `?burst=N` is one burst). `photocatalog bursts clear` forgets them; nothing else is touched.
 
 ### Logging and timing telemetry
 

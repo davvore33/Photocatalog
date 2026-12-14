@@ -41,6 +41,7 @@ _SCHEMA = {
     "files": {"allow_changes": bool},
     "tags": {"aliases": dict},
     "dates": {"sources": list, "filename_patterns": list, "cameras": dict},
+    "bursts": {"gap_seconds": float, "auto": bool},
 }
 
 
@@ -126,6 +127,8 @@ def load(path: Path | None = None) -> dict:
         _check_strings(data.get("scan", {}).get("exclude", []), "scan.exclude", pairs=False)
         if any(not p.strip().strip("/\\") for p in data.get("scan", {}).get("exclude", [])):
             raise ProfileError("scan.exclude has an empty pattern, which would leave out everything")
+        if data.get("bursts", {}).get("gap_seconds", 1) <= 0:
+            raise ProfileError("'bursts.gap_seconds' must be more than 0")
         if "sources" in data.get("dates", {}) and not data["dates"]["sources"]:
             raise ProfileError("'dates.sources' is empty; list at least one source, or leave the setting out")
         _check_strings(data.get("tags", {}).get("aliases", {}), "tags.aliases", pairs=True)
@@ -195,6 +198,11 @@ def apply(profile: dict) -> None:
     if "aliases" in profile.get("tags", {}):
         # tags are stored normalized (lowercase, single spaces), so the synonym table must match them
         config.TAG_ALIASES = {normalize_name(a): normalize_name(c) for a, c in profile["tags"]["aliases"].items()}
+    bursts = profile.get("bursts", {})
+    if "gap_seconds" in bursts:
+        config.BURST_GAP_SECONDS = float(bursts["gap_seconds"])
+    if "auto" in bursts:
+        config.BURST_AUTO = bursts["auto"]
     dates = profile.get("dates", {})
     if "sources" in dates:
         config.DATE_SOURCES = tuple(dates["sources"])

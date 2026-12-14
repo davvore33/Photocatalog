@@ -112,12 +112,14 @@ def pages(tmp_path, monkeypatch):
     row = {"file_size": 100, "mtime": 1.0, "added_at": "2026-01-01T00:00:00", "updated_at": "2026-01-01T00:00:00"}
     ok = db.insert_image(conn, {**row, "path": "/photos/a.jpg", "file_hash": "a", "tags_status": "done",
                                 "exif_datetime_original": "2024:03:05 10:00:00", "exif_camera_model": "Canon R6",
-                                "dominant_color_hex": "#aa5500", "dominant_color_name": "brown"})
+                                "dominant_color_hex": "#aa5500", "dominant_color_name": "brown", "burst_id": 5,
+                                "exif_json": '{"Exif": {"ExposureTime": 0.05, "FocalLength": 85.0, "ISOSpeedRatings": 400}}'})
     db.set_tags(conn, ok, ["beach", "sunset"])
     bad = db.insert_image(conn, {**row, "path": "/photos/b.jpg", "file_hash": "b", "tags_status": "error",
                                  "error_message": "Ollama non risponde"})
     here = db.insert_image(conn, {**row, "path": str(real), "file_hash": "c", "tags_status": "done",
-                                  "exif_datetime_original": "2024:03:05 10:00:00"})
+                                  "exif_datetime_original": "2024:03:05 10:00:01", "exif_camera_model": "Canon R6",
+                                  "burst_id": 5})
     db.set_tags(conn, here, ["beach"])
     conn.close()
 
@@ -127,6 +129,9 @@ def pages(tmp_path, monkeypatch):
         "grid": "/",
         "grid-filtered": "/?tags=beach&tags=sunset&camera=Canon+R6&nodate=1",
         "grid-no-results": "/?q=zzzz",
+        "grid-burst": "/?burst=1",
+        "grid-burst-group": "/?burst=5",
+        "bursts": "/bursts",
         "folders": "/folders",
         "folder-open": "/folders?at=2024-03",
         "detail": f"/image/{ok}",

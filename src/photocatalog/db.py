@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS images (
     date_inferred           TEXT,
     date_source             TEXT,
 
+    -- Derived (see bursts.py): the photos shot in one burst share this number; NULL = in none.
+    burst_id                INTEGER,
+
     dominant_color_hex      TEXT,
     dominant_color_name     TEXT,
     palette_json             TEXT,
@@ -90,6 +93,13 @@ CREATE TABLE IF NOT EXISTS removed_paths (
 """
 
 
+# Indexes on columns a migration adds: created after the migrations, since SCHEMA runs on a
+# catalog that may not have the column yet.
+LATE_INDEXES = """
+CREATE INDEX IF NOT EXISTS idx_images_burst ON images(burst_id);
+"""
+
+
 class CatalogTooNew(RuntimeError):
     """The catalog was written by a newer Photocatalog than this one: opening it could corrupt it."""
 
@@ -117,6 +127,10 @@ def _m3_removed_paths(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE TABLE IF NOT EXISTS removed_paths (path TEXT PRIMARY KEY, removed_at TEXT NOT NULL)")
 
 
+def _m4_burst_id(conn: sqlite3.Connection) -> None:
+    _add_column(conn, "images", "burst_id", "INTEGER")
+
+
 # Ordered, append-only: entry N takes a catalog from version N-1 to N (PRAGMA user_version). Never
 # edit or reorder a shipped step; add a new one, and keep SCHEMA describing the newest shape.
 # Each step must be safe on a catalog that already has its change (older versions did not stamp).
@@ -124,6 +138,7 @@ MIGRATIONS = [
     _m1_date_guess_columns,
     _m2_orientation,
     _m3_removed_paths,
+    _m4_burst_id,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -155,6 +170,7 @@ def connect(db_path: Path) -> sqlite3.Connection:
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # created in the newest shape
         else:
             _migrate(conn)
+        conn.executescript(LATE_INDEXES)
     except BaseException:
         conn.close()
         raise

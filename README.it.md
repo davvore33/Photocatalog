@@ -39,6 +39,8 @@ photocatalog stop                         # lo ferma (o premi «Ferma il viewer�
 photocatalog stats                        # statistiche sul catalogo
 photocatalog prune                        # rimuove le voci di file non più esistenti (prima fa il backup)
 photocatalog compact                      # toglie i blob EXIF inutili dalle voci vecchie e riduce il DB (prima fa il backup)
+photocatalog bursts detect [--gap S] [--apply]  # trova i burst (scatti della stessa fotocamera a pochi secondi) dall'ora EXIF e dal nome dei file; prova a secco di default
+photocatalog bursts clear                  # dimentica i burst (prima fa il backup)
 photocatalog removed [--release PERCORSO] # foto tolte dal catalogo con il file lasciato; le fa rivedere a uno scan
 photocatalog tags consolidate [--apply]   # unisce varianti di plurale/sinonimi/grafia dei tag (di default simula soltanto)
 photocatalog tags merge a b --into c      # unisce tag specifici in uno solo
@@ -133,6 +135,10 @@ language = "English"       # la lingua dei tag
 # filename_patterns = ['IMG_(\d{4})(\d\d)(\d\d)']   # gruppi: anno, mese, giorno
 # [dates.cameras]
 # "Canon M50" = "Canon EOS M50"
+
+[bursts]                   # usato da `bursts detect` e da ogni scansione
+# gap_seconds = 3.0        # scatti della stessa fotocamera a questa distanza al massimo sono un burst
+# auto = true              # cerca i burst alla fine di ogni scansione
 ```
 
 Un'impostazione sbagliata o con il tipo errato è un errore che la nomina: non viene mai ignorata. Dove stanno le cose: la cartella dati è `$PHOTOCATALOG_DATA_DIR` se impostata, altrimenti `data_dir` del file, altrimenti la tua `~/.photocatalog` esistente (un catalogo esistente non viene mai spostato), altrimenti la cartella standard del sistema (`~/Library/Application Support/Photocatalog` su macOS, `%LOCALAPPDATA%\Photocatalog` su Windows, `~/.local/share/photocatalog` su Linux). `PHOTOCATALOG_CONFIG` indica un file di impostazioni altrove. [`examples/profile-author.toml`](examples/profile-author.toml) è la configurazione attorno a cui è nato il progetto.
@@ -211,6 +217,12 @@ Alcuni file non hanno nessuna data: un'esportazione o un'app di messaggistica ha
 Per una cartella senza foto datate da cui imparare la camera (una cartella di export) dillo tu: `--camera "Canon M50=Canon EOS M50"` (ripetibile; oppure `[dates.cameras]` nelle impostazioni). Nomi di file nel tuo stile: `filename_patterns` nelle impostazioni.
 
 Una deduzione non sostituisce mai l'EXIF: va in `date_inferred` con `date_source` che dice come è stata trovata, e se due fonti discordano vince la più affidabile. Il viewer mette queste foto sotto la data dedotta (cartelle, filtri da/a, calendario), la pagina della foto dice che la data è dedotta e da dove, un filtro **data dedotta** (`?inferred=1`, proposto dalla pagina Cartelle con il suo conteggio) elenca solo quelle, e l'export CSV ha entrambe le colonne. Le foto senza né data né deduzione restano nella cartella **Senza data**. `photocatalog dates clear [--source S]` dimentica le deduzioni; le date vere non vengono mai toccate, e rileggere un file modificato scarta la deduzione fatta per quello vecchio.
+
+### Burst
+
+Un burst è un insieme di due o più scatti della stessa fotocamera a pochi secondi l'uno dall'altro. `photocatalog bursts detect` li trova **senza leggere nessuna immagine**, quindi funziona anche con il disco o il NAS scollegato: raggruppa le foto per modello di fotocamera e ora EXIF (il RAW e il JPEG di uno scatto, con lo stesso nome file e lo stesso secondo, contano come uno scatto solo; una fotocamera scrive secondi interi, quindi i fotogrammi di un burst veloce ne condividono uno e si distinguono dal nome del file) e concatena gli scatti distanti al massimo 3 secondi (`--gap`, o `[bursts] gap_seconds`). Stampa quanti burst e di che dimensione, e i più grandi; con `--apply` salva un numero di burst su ogni foto (prima fa il backup del catalogo). Ogni scansione, da terminale o dal browser, li aggiorna da sola (`[bursts] auto = false` lo disattiva); scrive solo il numero derivato, solo dove è cambiato, quindi non fa backup.
+
+Il viewer ha una pagina **Burst**: un blocco per burst con gli scatti affiancati, il tipo di file di ciascuno (una coppia RAW+JPEG è uno scatto) e quello che dice l'EXIF (tempo, diaframma, ISO), con un avviso quando il tempo è più lento di 1 / la lunghezza focale, la vecchia regola pratica per il mosso. È un indizio, non un verdetto: **il software non sceglie il fotogramma migliore**, lo scegli tu. «Apri questi scatti nella griglia» mostra solo quel burst, dove **Seleziona** permette di spuntare quelli da togliere dal catalogo. La griglia ha anche un filtro **Solo foto in burst** (`?burst=1`; `?burst=N` è un burst solo). `photocatalog bursts clear` li dimentica; nient'altro viene toccato.
 
 ### Log e telemetria sui tempi
 
