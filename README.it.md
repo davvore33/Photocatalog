@@ -238,5 +238,5 @@ pytest
 ## Sviluppi futuri
 
 - Esportazione dei tag come keyword IPTC/XMP (via `exiftool`) per l'importazione in Adobe Lightroom.
-- Selezionare più foto nella griglia (una casella su ognuna) e agire sull'insieme scelto: esportare in CSV solo quelle, rimuoverle dal catalogo in blocco. Farlo ai *file* in blocco richiederebbe prima un backup e una conferma più forte della regola «una foto alla volta» di INV-2 (vedi D-18).
+- Agire sulle foto selezionate nella griglia anche per altro che la rimozione: esportare in CSV solo quelle, aprirle con un'altra app. (Rimuoverle dal catalogo in blocco è già fatto: **Seleziona** nella barra sotto le foto.) Fare qualunque cosa ai *file* in blocco richiederebbe prima un backup e una conferma più forte della regola «una foto alla volta» di INV-2 (vedi D-18).
 - Cliccare il colore dominante di una foto per filtrare la griglia su quel colore (la griglia mostrava quel colore come un pallino su ogni foto, che non faceva niente; è stato tolto).

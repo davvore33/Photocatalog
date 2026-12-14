@@ -68,6 +68,26 @@ def remove_from_catalog(conn: sqlite3.Connection, row: sqlite3.Row) -> None:
     logger.info("removed from the catalog (file kept): %s", row["path"])
 
 
+def remove_many_from_catalog(conn: sqlite3.Connection, rows) -> int:
+    """`remove_from_catalog` for a selection: every photo leaves the catalog and its path is
+    remembered, in one transaction (all or none). Files are not touched. The caller backs the
+    catalog up first (INV-3). Returns how many were removed."""
+    rows = list(rows)
+    now = _now()
+    try:
+        for row in rows:
+            conn.execute("DELETE FROM images WHERE id = ?", (row["id"],))
+            conn.execute("INSERT OR REPLACE INTO removed_paths (path, removed_at) VALUES (?, ?)", (row["path"], now))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    for file_hash in {row["file_hash"] for row in rows}:
+        scanner._drop_thumbnail_if_unused(conn, file_hash)
+    logger.info("removed %d photos from the catalog (files kept)", len(rows))
+    return len(rows)
+
+
 def delete_photo(conn: sqlite3.Connection, row: sqlite3.Row) -> None:
     """Move the file to the Trash and take the photo out of the catalog. If the Trash refuses,
     nothing changes."""

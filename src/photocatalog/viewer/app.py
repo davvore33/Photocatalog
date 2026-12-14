@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse
 
 from werkzeug.datastructures import MultiDict
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_file, url_for
@@ -29,7 +29,11 @@ FILE_ERROR_CODES = (
     "disabled", "file_missing", "unsupported_format", "bad_date", "bad_tags", "too_many_tags",
     "nothing_to_change", "unsafe_exif", "unsafe_xmp", "too_large", "read_only", "write_failed",
     "verify_failed", "linked_file", "trash_failed", "no_trash", "reread_failed", "scan_running", "bad_request",
+    "empty_selection", "selection_changed", "confirm_needed", "backup_failed",
 )
+
+# Removing more photos than this at once from the grid needs a ticked confirmation as well.
+BULK_CONFIRM_ABOVE = 50
 
 ORIENTATIONS = ("landscape", "portrait", "square")
 
@@ -346,9 +350,13 @@ def create_app(db_path: Path) -> Flask:
 
         total_pages = max(1, (total + page_size - 1) // page_size)
 
+        # The filters without the page: what "all the results" means for the selection.
+        filter_qs = urlencode([(k, v) for k, v in request.args.items(multi=True) if k != "page"])
+
         return render_template(
             "index.html",
             images=rows,
+            filter_qs=filter_qs,
             total=total,
             page=page,
             total_pages=total_pages,
@@ -758,6 +766,65 @@ def create_app(db_path: Path) -> Flask:
                 return _file_error(err, row, 403 if err.code == "disabled" else 500)
             return _result("info", i18n.translate(lang, "files.removed_file"))
         return _file_error(FileChangeError("bad_request"), row)
+
+    def _selected_rows(conn) -> tuple[list, bool]:
+        """The photos a selection names: the ids ticked on the page, or (`scope=all`) every
+        result of the grid's filters, which is worked out again here so the page cannot lie about
+        it. Returns (rows with id, path, file_hash; whether it is "all the results")."""
+        if request.values.get("scope") == "all":
+            args = MultiDict(
+                (k, v) for k, v in parse_qsl(request.values.get("filter_qs", "")) if k != "page"
+            )
+            where, params, _ = _parse_filters(args)
+            return conn.execute(f"SELECT id, path, file_hash FROM images WHERE {where}", params).fetchall(), True
+        ids = list(dict.fromkeys(int(n) for n in re.findall(r"\d+", request.values.get("ids", ""))))
+        rows = []
+        for start in range(0, len(ids), 500):  # SQLite's limit on `?` parameters
+            chunk = ids[start:start + 500]
+            rows += conn.execute(
+                f"SELECT id, path, file_hash FROM images WHERE id IN ({','.join('?' * len(chunk))})", chunk
+            ).fetchall()
+        return rows, False
+
+    @app.route("/remove-selected", methods=["GET", "POST"])
+    def remove_selected():
+        """Remove the photos selected in the grid from the catalog (never their files: INV-2 stays
+        one photo at a time). GET is the review page, POST does it, after a backup (INV-3)."""
+        if request.remote_addr not in _LOOPBACK_ADDRS:
+            abort(403)
+        conn = get_conn()
+        rows, scope_all = _selected_rows(conn)
+        n = len(rows)
+        if not n:
+            return _file_error(FileChangeError("empty_selection"))
+        needs_check = n > BULK_CONFIRM_ABOVE
+        if request.method == "GET":
+            filter_qs = request.values.get("filter_qs", "")
+            active = _parse_filters(MultiDict(parse_qsl(filter_qs)))[2]
+            return render_template(
+                "remove_many.html", n=n, sample=[r["id"] for r in rows[:12]], scope_all=scope_all,
+                unfiltered=scope_all and not any(v for k, v in active.items() if k != "tag_mode"),
+                needs_check=needs_check, ids=request.values.get("ids", ""), filter_qs=filter_qs,
+                back_qs=request.values.get("back", ""),
+            )
+        if _scan_running():
+            return _file_error(FileChangeError("scan_running"), status=409)
+        if request.form.get("expected", type=int) != n:  # the catalog changed after the page was shown
+            return _file_error(FileChangeError("selection_changed"), status=409)
+        if needs_check and request.form.get("understood") != "1":
+            return _file_error(FileChangeError("confirm_needed"))
+        backup = None
+        if n > 1:
+            try:
+                backup = db.backup_catalog(conn, Path(app.config["DB_PATH"]), "pre-remove")
+            except (OSError, sqlite3.Error) as exc:
+                return _file_error(FileChangeError("backup_failed", str(exc)), status=500)
+        photoedit.remove_many_from_catalog(conn, rows)
+        lang = current_lang()
+        return _result(
+            "info", i18n.translate(lang, "files.removed_many", n=n),
+            detail=i18n.translate(lang, "files.removed_many.backup", name=backup.name) if backup else None,
+        )
 
     @app.route("/image/<int:image_id>/edit", methods=["GET", "POST"])
     def edit_photo(image_id: int):

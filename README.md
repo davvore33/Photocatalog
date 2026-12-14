@@ -236,5 +236,5 @@ pytest
 ## Future plans
 
 - Export tags as IPTC/XMP keywords (via `exiftool`) for import into Adobe Lightroom.
-- Select several photos in the grid (a checkbox on each) and act on the chosen set: export just those to CSV, remove them from the catalog in one go. Doing that to the *files* in bulk would need a backup first and a stronger confirmation than the one-photo-at-a-time rule of INV-2 (see D-18).
+- Act on the photos selected in the grid for more than removal: export just those to CSV, open them with another app. (Removing them from the catalog in one go is done: **Select** in the grid's status bar.) Doing anything to the *files* in bulk would need a backup first and a stronger confirmation than the one-photo-at-a-time rule of INV-2 (see D-18).
 - Click a photo's dominant colour to filter the grid by it (the grid used to show that colour as a dot on each photo, which did nothing; it was removed).

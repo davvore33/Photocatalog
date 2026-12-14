@@ -118,7 +118,7 @@ Goal: users take their data and photos to other tools.
 
 | Item | Reqs | Size | Notes |
 |---|---|---|---|
-| Selection, including "all results of this filter" | FR-28 | M | Prerequisite for the two below. |
+| Selection, including "all results of this filter" | FR-28 | M | Prerequisite for the two below. Started: a Select mode in the grid that removes the chosen photos (or all results of the filters) from the catalog in one go. Acting on it for CSV export and batch commands is still open. |
 | Open with… | FR-27 | S | Commands only from the profile, never from the request. |
 | Batch commands (export, conversion) | FR-29, D-17 | M | Confirmation shows exact command and file count; per-file failures; cancellable. Ship example profiles (e.g. ImageMagick, exiftool). |
 | Documented database: schema doc + stable read-only views | FR-31, D-16 | M | **Last on purpose**: phases 1–3 still change the schema. |

@@ -849,6 +849,28 @@ body.wide { max-width: none; }
 .size-control input { width: 7rem; accent-color: var(--accent); }
 .folders-link { display: inline-flex; align-items: center; min-height: var(--target); }
 
+/* Selecting photos in the grid (selection.js) */
+.cell { position: relative; }
+.card-check {
+  position: absolute; top: var(--space-2); left: var(--space-2); z-index: 1;
+  width: 1.5rem; height: 1.5rem; margin: 0; accent-color: var(--accent); cursor: pointer;
+}
+.grid.selecting .card { cursor: pointer; }
+.cell.is-picked .card { outline: 3px solid var(--accent); outline-offset: -3px; }
+.selection-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3);
+  position: sticky; top: 0; z-index: 2; margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3); background: var(--bg-card);
+  border: 1px solid var(--border); border-radius: var(--r-ctl); box-shadow: var(--shadow);
+}
+.selection-bar[hidden] { display: none; }
+.selection-bar #selection-count { font-weight: 650; margin-right: auto; }
+.selection-bar button, .select-btn { min-height: var(--target); }
+.selection-bar button.danger { border-color: var(--danger); color: var(--danger); }
+.selection-bar button:disabled { opacity: 0.5; cursor: not-allowed; }
+.manage-thumbs { display: flex; flex-wrap: wrap; gap: var(--space-2); list-style: none; padding: 0; margin: 0 0 var(--space-4); }
+.manage-thumbs img { object-fit: cover; border-radius: var(--r-ctl); display: block; }
+
 @media (max-width: 1150px) {
   .library { grid-template-columns: minmax(0, 1fr); }
   .panel { position: static; max-height: none; }
