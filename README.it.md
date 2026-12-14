@@ -78,6 +78,7 @@ La pagina di dettaglio ha i pulsanti **Apri** (l'app predefinita del file, es. A
 La pagina di dettaglio ha una sezione **Gestisci**.
 
 - **Rimuovi dal catalogo** toglie la foto dal catalogo e lascia il file com'è. Le scansioni successive saltano quel percorso, quindi non torna; `photocatalog removed` elenca queste foto e `photocatalog removed --release PERCORSO` (o `--release-all`) le fa rivedere alle scansioni. È sempre disponibile.
+- **Seleziona** (pulsante nella barra sotto le foto, con o senza filtri) permette di spuntare più foto, «seleziona questa pagina» o «seleziona tutti gli N risultati» dei filtri attuali, e di **rimuoverle dal catalogo** in un colpo solo: i file non vengono mai toccati. Una pagina mostra prima il numero e chiede conferma (sopra le 50 foto anche una casella da spuntare); prima di rimuovere il catalogo viene copiato (si tengono le ultime 3 di queste copie, le più vecchie vengono cancellate) e durante una scansione non succede niente. La selezione vive solo nella pagina.
 - **Sposta il file nel cestino** mette l'originale nel cestino del sistema (da lì lo puoi recuperare) e toglie la foto dal catalogo. Non cancella mai per sempre: se il cestino non è disponibile (alcuni dischi di rete non ce l'hanno) non succede niente.
 - **Modifica data e tag** scrive la data di scatto (EXIF) e i tag (come parole chiave XMP) nel JPEG *e* nel catalogo insieme. Prima vedi il prima e il dopo e confermi. L'immagine non viene mai ricodificata: cambia solo l'intestazione davanti ai dati dell'immagine, e il file nuovo viene controllato prima di sostituire il vecchio. RAW, HEIC e altri formati vengono rifiutati; e anche un JPEG i cui metadati non si possono riscrivere senza rischi (la pagina dice perché). Le parole chiave che il file aveva già vengono sostituite dai tag che hai scritto. Non c'è un annulla: si modificano di nuovo i valori. Le etichette e i tag del Finder sul file non vengono mantenuti.
 
@@ -238,5 +239,5 @@ pytest
 ## Sviluppi futuri
 
 - Esportazione dei tag come keyword IPTC/XMP (via `exiftool`) per l'importazione in Adobe Lightroom.
-- Selezionare più foto nella griglia (una casella su ognuna) e agire sull'insieme scelto: esportare in CSV solo quelle, rimuoverle dal catalogo in blocco. Farlo ai *file* in blocco richiederebbe prima un backup e una conferma più forte della regola «una foto alla volta» di INV-2 (vedi D-18).
+- Agire sulle foto selezionate nella griglia anche per altro che la rimozione: esportare in CSV solo quelle, aprirle con un'altra app. (Rimuoverle dal catalogo in blocco è già fatto: **Seleziona** nella barra sotto le foto.) Fare qualunque cosa ai *file* in blocco richiederebbe prima un backup e una conferma più forte della regola «una foto alla volta» di INV-2 (vedi D-18).
 - Cliccare il colore dominante di una foto per filtrare la griglia su quel colore (la griglia mostrava quel colore come un pallino su ogni foto, che non faceva niente; è stato tolto).

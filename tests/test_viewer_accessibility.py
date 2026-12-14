@@ -140,6 +140,9 @@ def pages(tmp_path, monkeypatch):
         "edit-review": (f"/image/{here}/edit", {"date": "2023-01-02", "tags": "beach, sea"}),
         "edit-error": (f"/image/{here}/edit", {"date": "yesterday", "tags": "beach"}, 400),
         "file-error": (f"/image/{here}/remove", {"mode": "nonsense"}, 400),  # the result page, for an error
+        "remove-many": f"/remove-selected?ids={ok},{here}",
+        "remove-many-all": "/remove-selected?scope=all&filter_qs=tags%3Dbeach",
+        "remove-many-empty": ("/remove-selected", {"ids": ""}, 400),  # the error page for no selection
     }
 
     def fetch(name: str, lang: str) -> str:

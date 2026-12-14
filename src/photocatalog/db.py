@@ -1,10 +1,14 @@
 import json
+import logging
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
 from . import tags
+
+logger = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS images (
@@ -173,6 +177,23 @@ def _migrate(conn: sqlite3.Connection) -> None:
             if conn.in_transaction:  # a failed COMMIT already closed it
                 conn.execute("ROLLBACK")
             raise
+
+
+def prune_backups(db_path: Path, label: str, keep: int, keep_also: Path | None = None) -> list[Path]:
+    """Delete the oldest safety copies made with this label, keeping the newest `keep` (and
+    `keep_also`, the one just made). Only `<name>.bak-<timestamp>-<label>[-n]` files are looked at,
+    so a copy made for another reason (a schema change, `tags`, `prune`...) is never touched.
+    Returns what was deleted."""
+    mine = [
+        p for p in db_path.parent.glob(f"{db_path.name}.bak-*-{label}*")
+        if re.fullmatch(rf"{re.escape(db_path.name)}\.bak-\d{{8}}-\d{{6}}-{re.escape(label)}(-\d+)?", p.name)
+    ]
+    mine.sort(key=lambda p: (p.stat().st_mtime_ns, p.name), reverse=True)
+    doomed = [p for p in mine[max(keep, 0):] if p != keep_also]
+    for path in doomed:
+        path.unlink(missing_ok=True)
+        logger.info("deleted an old safety copy: %s", path.name)
+    return doomed
 
 
 def backup_catalog(conn: sqlite3.Connection, db_path: Path, label: str = "") -> Path:

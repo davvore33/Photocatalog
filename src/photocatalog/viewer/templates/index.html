@@ -6,11 +6,32 @@
 
 {% block main %}
 <h1 class="sr-only">{{ t('index.heading') }}</h1>
+{# The selection (selection.js) is only offered when a script runs: the bar and the checkboxes stay
+   hidden until the "Select" button in the status bar is pressed. #}
+<form id="selection-bar" class="selection-bar" method="get" action="{{ url_for('remove_selected') }}" hidden
+      data-total="{{ total }}" data-none="{{ t('sel.none') }}" data-one="{{ t('sel.count_one', n='{n}') }}"
+      data-many="{{ t('sel.count_many', n='{n}') }}" data-all="{{ t('sel.all_selected', n='{n}') }}">
+  <input type="hidden" name="back" value="{{ back_qs }}">
+  <input type="hidden" name="ids" value="">
+  <input type="hidden" name="scope" value="">
+  <input type="hidden" name="filter_qs" value="{{ filter_qs }}">
+  <span id="selection-count" role="status" aria-live="polite"></span>
+  <button type="button" data-act="page">{{ t('sel.select_page') }}</button>
+  {% if total > images | length %}
+    <button type="button" data-act="all">{{ t('sel.select_all', n=total) }}</button>
+  {% endif %}
+  <button type="button" data-act="clear">{{ t('sel.clear') }}</button>
+  <button type="submit" id="selection-remove" class="danger" disabled>{{ t('sel.remove') }}</button>
+</form>
 <div class="grid">
   {% for image in images %}
-    <a class="card" href="{{ url_for('image_detail', image_id=image.id, back=back_qs) }}" aria-label="{{ image.path | basename }}">
-      <img loading="lazy" src="{{ url_for('thumb', image_id=image.id) }}" alt="">
-    </a>
+    <div class="cell">
+      <a class="card" href="{{ url_for('image_detail', image_id=image.id, back=back_qs) }}" aria-label="{{ image.path | basename }}">
+        <img loading="lazy" src="{{ url_for('thumb', image_id=image.id) }}" alt="">
+      </a>
+      <input type="checkbox" class="card-check" value="{{ image.id }}" hidden
+             aria-label="{{ t('sel.pick', name=image.path | basename) }}">
+    </div>
   {% endfor %}
 </div>
 {% if not images %}
@@ -41,6 +62,11 @@
       <span>{{ t('lib.thumbnails') }}</span>
       <input type="range" id="cell-size" min="120" max="360" step="20" value="200" aria-label="{{ t('lib.size_label') }}">
     </label>
+    {% if images %}<button type="button" id="select-toggle" class="select-btn" aria-pressed="false" hidden>{{ t('sel.toggle') }}</button>{% endif %}
     <a class="export-btn" href="{{ url_for('export_csv', **filters) }}">{{ t('index.export_button') }}</a>
   </span>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='selection.js') }}"></script>
 {% endblock %}

@@ -76,6 +76,7 @@ The detail page has **Open** (the file's default app, e.g. Preview or Lightroom 
 The detail page has a **Manage** section.
 
 - **Remove from the catalog** takes the photo out of the catalog and leaves the file alone. Later scans skip that path, so it does not come back; `photocatalog removed` lists these photos and `photocatalog removed --release PATH` (or `--release-all`) lets scans see them again. This is always available.
+- **Select** (button in the status bar under the photos, with or without filters) lets you tick several photos, "select this page" or "select all N results" of the current filters, and **remove them from the catalog** in one go: the files are never touched. A page shows the count first and asks you to confirm (above 50 photos, also to tick a box); the catalog is copied before anything is removed (the last 3 of these copies are kept, older ones are deleted), and nothing happens while a scan is running. The selection lives only in the page.
 - **Move the file to the Trash** puts the original in the system Trash (you can get it back from there) and removes the photo from the catalog. It never deletes for good: if the Trash is not available (some network drives have none) nothing happens.
 - **Edit date and tags** writes the capture date (EXIF) and the tags (as XMP keywords) into the JPEG *and* the catalog together. You see the before and after first and confirm. The picture is never re-encoded: only the header in front of the image data changes, and the new file is checked before it replaces the old one. RAW, HEIC and other formats are refused; so is a JPEG whose metadata cannot be rewritten without risk (the page says why). Keywords the file already had are replaced by the tags you wrote. There is no undo: edit the values again. Finder labels and tags on the file are not carried over.
 
@@ -236,5 +237,5 @@ pytest
 ## Future plans
 
 - Export tags as IPTC/XMP keywords (via `exiftool`) for import into Adobe Lightroom.
-- Select several photos in the grid (a checkbox on each) and act on the chosen set: export just those to CSV, remove them from the catalog in one go. Doing that to the *files* in bulk would need a backup first and a stronger confirmation than the one-photo-at-a-time rule of INV-2 (see D-18).
+- Act on the photos selected in the grid for more than removal: export just those to CSV, open them with another app. (Removing them from the catalog in one go is done: **Select** in the grid's status bar.) Doing anything to the *files* in bulk would need a backup first and a stronger confirmation than the one-photo-at-a-time rule of INV-2 (see D-18).
 - Click a photo's dominant colour to filter the grid by it (the grid used to show that colour as a dot on each photo, which did nothing; it was removed).

@@ -82,6 +82,7 @@ SAMPLE_PHOTOS = 3  # photos tagged first to measure speed and tokens before the 
 # more microphones and banners, so a profile's `[tagging] model` overrides the default.
 MODELS_BY_SPEED = ("gemma3:4b", "qwen3-vl:8b-instruct", "qwen3-vl:8b")
 DEFAULT_VISION_MODEL = MODELS_BY_SPEED[0]
+REMOVE_BACKUPS_KEPT = 3  # safety copies kept from removing selections in the grid; older ones are deleted
 MODEL_FROM_PROFILE = False  # True when the profile's `[tagging] model` chose it: then it is never swapped
 VISION_TIMEOUT_SECONDS = 600
 VISION_MAX_RETRIES = 2

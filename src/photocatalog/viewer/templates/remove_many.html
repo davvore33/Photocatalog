@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}{{ t('sel.confirm_title', n=n) }} - Photocatalog{% endblock %}
+{% block content %}
+<h1>{{ t('sel.confirm_title', n=n) }}</h1>
+<ul class="manage-thumbs">
+  {% for image_id in sample %}
+    <li><img src="{{ url_for('thumb', image_id=image_id) }}" alt="" width="80" height="80" loading="lazy"></li>
+  {% endfor %}
+</ul>
+{% if unfiltered %}
+  <p><strong>{{ t('sel.confirm_unfiltered') }}</strong></p>
+{% elif scope_all %}
+  <p>{{ t('sel.confirm_filtered') }}</p>
+{% endif %}
+<p>{{ t('sel.confirm_intro') }}</p>
+<p class="muted">{{ t('sel.confirm_backup') }}</p>
+
+<form method="post" action="{{ url_for('remove_selected') }}" class="manage-form">
+  <input type="hidden" name="ids" value="{{ ids }}">
+  <input type="hidden" name="scope" value="{{ 'all' if scope_all else '' }}">
+  <input type="hidden" name="filter_qs" value="{{ filter_qs }}">
+  <input type="hidden" name="back" value="{{ back_qs }}">
+  <input type="hidden" name="expected" value="{{ n }}">
+  {% if needs_check %}
+    <label for="understood">
+      <input type="checkbox" id="understood" name="understood" value="1" required>
+      {{ t('sel.confirm_check', n=n) }}
+    </label>
+  {% endif %}
+  <button type="submit" class="danger">{{ t('sel.confirm_button', n=n) }}</button>
+</form>
+<p><a class="back" href="{{ url_for('index') }}{{ '?' + back_qs if back_qs else '' }}">{{ t('files.cancel') }}</a></p>
+{% endblock %}
