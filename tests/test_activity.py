@@ -194,3 +194,21 @@ def test_every_page_has_the_activity_button_and_its_panel(client, url):
     assert 'id="activity-button"' in html and 'aria-controls="activity-panel"' in html
     assert 'id="activity-panel"' in html
     assert "activity.js" in html
+
+
+def test_the_picker_lists_the_known_models_fastest_first_then_the_rest():
+    models = [{"name": n, "vision": True} for n in ("aaa", "gemma3:4b:latest", "qwen3-vl:8b", "qwen3-vl:8b-instruct", "zzz")]
+    names = [m["name"] for m in providers.by_speed(models)]
+    assert names == ["gemma3:4b:latest", "qwen3-vl:8b-instruct", "qwen3-vl:8b", "aaa", "zzz"]
+
+
+def test_the_default_model_is_the_fastest_known_one():
+    assert config.DEFAULT_VISION_MODEL == config.MODELS_BY_SPEED[0] == "gemma3:4b"
+
+
+def test_the_scan_page_shows_the_fastest_model_first_and_selected(client, monkeypatch):
+    _models(monkeypatch, [{"name": n, "vision": True} for n in ("qwen3-vl:8b", "gemma3:4b", "qwen3-vl:8b-instruct")])
+    html = client.get("/scan").get_data(as_text=True)
+    order = [html.index(f'<option value="{n}"') for n in ("gemma3:4b", "qwen3-vl:8b-instruct", "qwen3-vl:8b")]
+    assert order == sorted(order)
+    assert '<option value="gemma3:4b" selected>' in html

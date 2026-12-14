@@ -25,7 +25,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
 pip install -e .              # oppure: pip install -e ".[heic]" per le foto iPhone HEIC
-ollama pull qwen3-vl:8b       # modello vision di default
+ollama pull gemma3:4b         # modello vision di default (il più veloce tra quelli misurati)
 ```
 
 ## Uso

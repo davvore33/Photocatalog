@@ -162,6 +162,13 @@ def ollama_models(url: str | None = None, timeout: float = 3.0, use_cache: bool 
     return models
 
 
+def by_speed(models: list[dict]) -> list[dict]:
+    """The picker's order: the models of config.MODELS_BY_SPEED first, fastest first, then the
+    rest as given (alphabetical, from ollama_models)."""
+    rank = {name: i for i, name in enumerate(config.MODELS_BY_SPEED)}
+    return sorted(models, key=lambda m: rank.get(m["name"].removesuffix(":latest"), len(rank)))
+
+
 STRUCTURED_MODES = ("json_schema", "json_object", "none")
 
 _OUT_OF_CREDIT_RE = re.compile(r"insufficient[_ ]quota|billing|credit|exceeded your current quota", re.I)
