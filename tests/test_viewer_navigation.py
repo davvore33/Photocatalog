@@ -310,15 +310,16 @@ def test_the_shots_of_a_burst_step_through_the_burst_only(tmp_path):
     ])
     with app.test_client() as c:
         page = text(c.get("/bursts"))
-        links = re.findall(r'href="/image/(\d+)\?back=burst%3D7"', page)
-        assert len(links) == 3
-        # the newest shot first (the grid's order), then back in time, and no photo outside the burst
-        start = ids_in(text(c.get("/", query_string={"burst": "7"})))
-        assert start == [ids[2], ids[1], ids[0]]
-        html, seen = _detail(c, start[0], back="burst=7"), [start[0]]
+        links = [int(n) for n in re.findall(r'href="/image/(\d+)\?back=burst%3D7%26sort%3Ddate-asc"', page)]
+        assert links == [ids[0], ids[1], ids[2]]  # the page lists the shots oldest first
+        # the grid link reads the same way, and so do the arrows: the page's order, not the newest first
+        grid_link = re.search(r'href="(/\?[^"]*burst=7[^"]*)"', page).group(1).replace("&amp;", "&")
+        assert "sort=date-asc" in grid_link
+        assert ids_in(text(c.get(grid_link))) == links
+        html, seen = _detail(c, links[0], back="burst=7&sort=date-asc"), [links[0]]
         while _link(html, "next")[0]:
             nxt, nback = _link(html, "next")
             seen.append(nxt)
             html = _detail(c, nxt, back=nback)
-        assert seen == start
+        assert seen == links  # next is the next shot in time, and no photo outside the burst
         assert ids[3] not in seen

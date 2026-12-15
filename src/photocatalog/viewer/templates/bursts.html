@@ -28,7 +28,7 @@
       <ul class="burst-shots">
         {% for s in g.shots %}
           <li>
-            <a href="{{ url_for('image_detail', image_id=s.id, back='burst=' ~ g.id) }}" aria-label="{{ s.name }}">
+            <a href="{{ url_for('image_detail', image_id=s.id, back='burst=' ~ g.id ~ '&sort=date-asc') }}" aria-label="{{ s.name }}">
               <img loading="lazy" src="{{ url_for('thumb', image_id=s.id) }}" alt="">
             </a>
             <span class="shot-kinds">{{ s.kinds }}</span>
@@ -37,7 +37,7 @@
           </li>
         {% endfor %}
       </ul>
-      <p><a href="{{ url_for('index', burst=g.id) }}">{{ t('bursts.open_in_grid') }}</a></p>
+      <p><a href="{{ url_for('index', burst=g.id, sort='date-asc') }}">{{ t('bursts.open_in_grid') }}</a></p>
     </section>
   {% endfor %}
 

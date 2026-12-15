@@ -23,17 +23,24 @@
     </label>
   </details>
 
+  {# The sort is the grid's: the folders list newest first whatever it is, so no control there, but
+     a chosen sort is kept for the grid the person goes back to. #}
+  {% if endpoint == 'index' %}
   <details class="fsec" open>
     <summary>{{ t('lib.sec_sort') }}</summary>
     <label class="field">
       <span class="field-label">{{ t('index.sort_label') }}</span>
       <select name="sort">
         {% for option in sort_options %}
-          <option value="{{ option }}" {% if option == (filters.sort or sort_options[0]) %}selected{% endif %}>{{ t('sort.' + option) }}</option>
+          {# the default is sent as nothing, like the filters that are not set: it is not written into addresses #}
+          <option value="{{ '' if option == default_sort else option }}" {% if option == (filters.sort or default_sort) %}selected{% endif %}>{{ t('sort.' + option) }}</option>
         {% endfor %}
       </select>
     </label>
   </details>
+  {% elif filters.sort %}
+  <input type="hidden" name="sort" value="{{ filters.sort }}">
+  {% endif %}
 
   <details class="fsec" open>
     <summary>{{ t('lib.sec_photo') }}</summary>

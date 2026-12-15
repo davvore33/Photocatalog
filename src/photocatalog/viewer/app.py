@@ -353,6 +353,7 @@ def _filter_options(conn: sqlite3.Connection) -> dict:
     """What the filter bar offers (cameras, colors, formats), shared by the grid and the folders."""
     return {
         "sort_options": SORT_OPTIONS,
+        "default_sort": DEFAULT_SORT,
         "formats": _formats(conn),
         "cameras": [
             r["exif_camera_model"]

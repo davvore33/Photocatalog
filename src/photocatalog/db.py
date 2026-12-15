@@ -181,7 +181,12 @@ def connect(db_path: Path) -> sqlite3.Connection:
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # created in the newest shape
         else:
             _migrate(conn)
-        conn.executescript(LATE_INDEXES)
+        try:
+            conn.executescript(LATE_INDEXES)
+        except sqlite3.OperationalError as exc:
+            # Read-only media, or another process holding the write lock (a long scan): the
+            # indexes only make sorting and the burst filter faster, so do not refuse to open.
+            logger.warning("could not create the catalog's indexes (%s); sorting is slower until it can", exc)
     except BaseException:
         conn.close()
         raise

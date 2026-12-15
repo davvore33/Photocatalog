@@ -3,7 +3,9 @@
 import csv
 import io
 import json
+import os
 import re
+import sys
 
 import pytest
 
@@ -123,10 +125,11 @@ def test_the_filters_panel_offers_every_sort_and_marks_the_chosen_one(catalog):
     client, _ = catalog
     html = text(client.get("/", query_string={"sort": "size-asc"}))
     panel = html.split('name="sort"')[1].split("</select>")[0]
-    assert re.findall(r'<option value="([a-z-]+)"', panel) == list(viewer.SORT_OPTIONS)
+    # the default (date, newest first) is sent as nothing: it is not written into addresses
+    assert re.findall(r'<option value="([a-z-]*)"', panel) == ["", *viewer.SORT_OPTIONS[1:]]
     assert '<option value="size-asc" selected>Dimensione, dalla più piccola</option>' in panel
     assert panel.count(" selected") == 1
-    assert '<option value="date-desc" selected>' in text(client.get("/")).split('name="sort"')[1]  # the default
+    assert '<option value="" selected>Data di scatto, dalla più recente</option>' in text(client.get("/")).split('name="sort"')[1]
 
 
 def test_the_sort_control_is_in_english_too(catalog):
@@ -257,3 +260,47 @@ def test_the_indexes_are_added_to_a_catalog_made_before_them(tmp_path):
 def test_the_name_expression_in_the_index_is_the_one_the_sort_uses():
     assert db.NAME_SORT_EXPR in viewer._order_by("name-asc")[0]
     assert db.NAME_SORT_EXPR in db.LATE_INDEXES
+
+
+def test_the_default_option_sends_no_sort_so_apply_does_not_write_one(catalog):
+    client, _ = catalog
+    html = text(client.get("/", query_string={"sort": "name-asc"}))
+    options = html.split('name="sort"')[1].split("</select>")[0]
+    assert re.search(r'<option value="" [^>]*>Data di scatto, dalla più recente', options)
+    assert f'value="{viewer.DEFAULT_SORT}"' not in options  # no option carries the default's name
+
+
+def test_the_folders_page_has_no_sort_control_but_keeps_a_chosen_sort(catalog):
+    client, _ = catalog
+    html = text(client.get("/folders"))
+    assert 'name="sort"' not in html and "Ordina per" not in html
+    html = text(client.get("/folders", query_string={"sort": "size-desc"}))
+    assert '<input type="hidden" name="sort" value="size-desc">' in html and "Ordina per" not in html
+
+
+def test_a_catalog_that_cannot_get_its_indexes_still_opens(tmp_path, monkeypatch, caplog):
+    path = tmp_path / "catalog.db"
+    db.connect(path).close()
+    monkeypatch.setattr(db, "LATE_INDEXES", "CREATE INDEX idx_x ON no_such_table(a);")
+    with caplog.at_level("WARNING", logger="photocatalog.db"):
+        conn = db.connect(path)  # must not raise
+    assert conn.execute("SELECT COUNT(*) FROM images").fetchone()[0] == 0
+    conn.close()
+    assert "could not create the catalog's indexes" in caplog.text
+
+
+@pytest.mark.skipif(sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="needs a read-only file the user cannot write")
+def test_a_read_only_catalog_made_before_the_indexes_still_opens(tmp_path):
+    path = tmp_path / "catalog.db"
+    conn = db.connect(path)
+    for name in ("idx_images_sort_asc", "idx_images_name", "idx_images_size", "idx_images_added"):
+        conn.execute(f"DROP INDEX {name}")
+    conn.commit()
+    conn.close()
+    path.chmod(0o444)
+    try:
+        conn = db.connect(path)
+        assert conn.execute("SELECT COUNT(*) FROM images").fetchone()[0] == 0
+        conn.close()
+    finally:
+        path.chmod(0o644)
