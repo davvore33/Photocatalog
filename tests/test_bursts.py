@@ -1,6 +1,7 @@
 """Burst detection: from the camera, the EXIF time and the file name; derived data, no image read."""
 
 import sqlite3
+from pathlib import Path
 from datetime import datetime
 
 import pytest
@@ -524,7 +525,7 @@ def test_an_extra_copy_does_not_inherit_the_burst_of_its_original(tmp_path):
     c.commit()
     (folder / "copy.jpg").write_bytes((folder / "a.jpg").read_bytes())  # same content: an extra copy
     scanner.scan_stage_a(c, folder, scanner.ScanSummary())
-    numbers_ = {r["path"].rsplit("/", 1)[1]: r["burst_id"] for r in c.execute("SELECT path, burst_id FROM images")}
+    numbers_ = {Path(r["path"]).name: r["burst_id"] for r in c.execute("SELECT path, burst_id FROM images")}
     assert numbers_ == {"a.jpg": 5, "copy.jpg": None}
     c.close()
 
