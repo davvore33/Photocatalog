@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}{{ sel.name }} - Photocatalog{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('selections_page') }}">{{ t('coll.back') }}</a>
+<h1>{{ sel.name }}</h1>
+<p class="muted">{{ t('coll.count_one') if sel.n == 1 else t('coll.count_many', n=sel.n) }}{% if sel.note %} · {{ sel.note }}{% endif %}</p>
+
+<div class="manage-links">
+  {% if rows %}<a class="button" href="{{ url_for('selection_csv', sid=sel.id) }}">{{ t('coll.export_csv') }}</a>{% endif %}
+  <a class="button" href="{{ url_for('selection_delete', sid=sel.id) }}">{{ t('coll.delete') }}</a>
+</div>
+
+<details class="fsec">
+  <summary>{{ t('coll.details') }}</summary>
+  <form method="post" action="{{ url_for('selection_update', sid=sel.id) }}" class="manage-form">
+    <label class="field">
+      <span class="field-label">{{ t('coll.name_label') }}</span>
+      <input type="text" name="name" maxlength="80" required value="{{ sel.name }}">
+    </label>
+    <label class="field">
+      <span class="field-label">{{ t('coll.note_label') }}</span>
+      <input type="text" name="note" value="{{ sel.note }}">
+    </label>
+    <button type="submit">{{ t('coll.save') }}</button>
+  </form>
+</details>
+
+{% if rows %}
+  {% if local %}
+  <details class="fsec">
+    <summary>{{ t('coll.copy_heading') }}</summary>
+    <p class="muted">{{ t('coll.copy_help') }}</p>
+    <form method="post" action="{{ url_for('selection_copy', sid=sel.id) }}" class="manage-form">
+      <label class="field">
+        <span class="field-label">{{ t('coll.copy_folder_label') }}</span>
+        <input type="text" name="dest" required placeholder="/Users/…/Consegna">
+      </label>
+      <p class="muted">{{ t('coll.copy_hint') }}</p>
+      <button type="submit">{{ t('coll.copy_button', n=sel.n) }}</button>
+    </form>
+  </details>
+  {% endif %}
+
+  <div class="grid">
+    {% for r in rows %}
+      {% set name = r.path | basename %}
+      <div class="cell" id="photo-{{ r.id }}">
+        <a class="card" href="{{ url_for('image_detail', image_id=r.id, back='selection=' ~ sel.id) }}" aria-label="{{ name }}">
+          <img loading="lazy" src="{{ url_for('thumb', image_id=r.id) }}" alt="">
+        </a>
+        <div class="cell-tools">
+          <span class="cell-pos">{{ r.position }}</span>
+          <form method="post" action="{{ url_for('selection_move', sid=sel.id) }}">
+            <input type="hidden" name="image" value="{{ r.id }}">
+            <button type="submit" name="dir" value="up" aria-label="{{ t('coll.move_up', name=name) }}" {% if loop.first %}disabled{% endif %}>&larr;</button>
+            <button type="submit" name="dir" value="down" aria-label="{{ t('coll.move_down', name=name) }}" {% if loop.last %}disabled{% endif %}>&rarr;</button>
+          </form>
+          <form method="post" action="{{ url_for('selection_remove', sid=sel.id) }}">
+            <input type="hidden" name="ids" value="{{ r.id }}">
+            <button type="submit" aria-label="{{ t('coll.take_out', name=name) }}">{{ t('coll.take_out_short') }}</button>
+          </form>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+{% else %}
+  <div class="empty-state">
+    <p class="empty-title">{{ t('coll.empty_selection') }}</p>
+    <p><a href="{{ url_for('index') }}">{{ t('coll.go_grid') }}</a></p>
+  </div>
+{% endif %}
+{% endblock %}

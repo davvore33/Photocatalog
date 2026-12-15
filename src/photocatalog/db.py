@@ -90,6 +90,25 @@ CREATE TABLE IF NOT EXISTS removed_paths (
     path       TEXT PRIMARY KEY,
     removed_at TEXT NOT NULL
 );
+
+-- Saved selections ("an edit"): a named list of photos with an order, kept in the catalog.
+-- User-made data, not derived: removing a photo from the catalog takes it out of its selections.
+CREATE TABLE IF NOT EXISTS selections (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    note       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS selection_images (
+    selection_id INTEGER NOT NULL REFERENCES selections(id) ON DELETE CASCADE,
+    image_id     INTEGER NOT NULL REFERENCES images(id) ON DELETE CASCADE,
+    position     INTEGER NOT NULL,
+    added_at     TEXT NOT NULL,
+    PRIMARY KEY (selection_id, image_id)
+);
+CREATE INDEX IF NOT EXISTS idx_selection_images_position ON selection_images(selection_id, position);
+CREATE INDEX IF NOT EXISTS idx_selection_images_image ON selection_images(image_id);
 """
 
 
@@ -142,6 +161,32 @@ def _m4_burst_id(conn: sqlite3.Connection) -> None:
     _add_column(conn, "images", "burst_id", "INTEGER")
 
 
+_SELECTIONS_SQL = """CREATE TABLE IF NOT EXISTS selections (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    note       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS selection_images (
+    selection_id INTEGER NOT NULL REFERENCES selections(id) ON DELETE CASCADE,
+    image_id     INTEGER NOT NULL REFERENCES images(id) ON DELETE CASCADE,
+    position     INTEGER NOT NULL,
+    added_at     TEXT NOT NULL,
+    PRIMARY KEY (selection_id, image_id)
+);
+CREATE INDEX IF NOT EXISTS idx_selection_images_position ON selection_images(selection_id, position);
+CREATE INDEX IF NOT EXISTS idx_selection_images_image ON selection_images(image_id);
+"""
+
+
+def _m5_selections(conn: sqlite3.Connection) -> None:
+    # executescript would commit the migration's own transaction: run the statements one by one
+    for statement in _SELECTIONS_SQL.split(";"):
+        if statement.strip():
+            conn.execute(statement)
+
+
 # Ordered, append-only: entry N takes a catalog from version N-1 to N (PRAGMA user_version). Never
 # edit or reorder a shipped step; add a new one, and keep SCHEMA describing the newest shape.
 # Each step must be safe on a catalog that already has its change (older versions did not stamp).
@@ -150,6 +195,7 @@ MIGRATIONS = [
     _m2_orientation,
     _m3_removed_paths,
     _m4_burst_id,
+    _m5_selections,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 

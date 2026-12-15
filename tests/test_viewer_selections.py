@@ -1,0 +1,344 @@
+"""Saved selections in the viewer: the pages, adding from the grid and from a photo, and copying."""
+
+import re
+from pathlib import Path
+from urllib.parse import parse_qsl, urlparse
+
+import pytest
+
+from photocatalog import config, db, selections
+from photocatalog.viewer import app as viewer
+from photocatalog.viewer import i18n
+from photocatalog.viewer.app import create_app
+
+from html import unescape
+
+from test_viewer_navigation import _detail, _link
+from test_viewer_navigation import text as _page_text
+
+
+def text(resp):
+    """The page's text with the HTML entities decoded (the templates write an apostrophe as &#39;)."""
+    return unescape(_page_text(resp))
+
+
+def _row(path, time="2026:03:01 10:00:00", added="x", tags=()):
+    return {"path": str(path), "file_hash": str(path), "file_size": 1, "mtime": 1.0, "added_at": added,
+            "updated_at": "x", "tags_status": "done", "exif_camera_model": "ILCE-7M3",
+            "exif_datetime_original": time}
+
+
+@pytest.fixture
+def cat(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DEFAULT_PAGE_SIZE", 4)
+    conn = db.connect(tmp_path / "catalog.db")
+    ids = []
+    for i in range(6):
+        path = tmp_path / "shots" / f"IMG_{i}.jpg"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"jpeg%d" % i)
+        ids.append(db.insert_image(conn, _row(path, f"2026:03:0{i + 1} 10:00:00", added=f"2026-04-0{i + 1}")))
+    db.set_tags(conn, ids[0], ["beach"])
+    db.set_tags(conn, ids[1], ["beach", "sun"])
+    conn.close()
+    app = create_app(tmp_path / "catalog.db")
+    app.config["TESTING"] = True
+    with app.test_client() as c:
+        yield c, ids, tmp_path
+
+
+def _make(client, name="Edit", note=""):
+    resp = client.post("/selections/new", data={"name": name, "note": note})
+    assert resp.status_code == 303
+    return int(resp.headers["Location"].rsplit("/", 1)[1])
+
+
+def _members(tmp_path, sid):
+    conn = db.connect(tmp_path / "catalog.db")
+    try:
+        return selections.member_ids(conn, sid)
+    finally:
+        conn.close()
+
+
+# ---- the list and the page of one --------------------------------------------------------------------------
+
+
+def test_the_list_is_empty_at_first_and_offers_a_form(cat):
+    client, _, _ = cat
+    html = text(client.get("/selections"))
+    assert "Nessuna selezione ancora" in html and 'action="/selections/new"' in html
+    assert 'href="/selections"' in html  # the link in the header
+
+
+def test_creating_a_selection_opens_it_and_it_shows_in_the_list(cat):
+    client, _, _ = cat
+    sid = _make(client, "Mostra 2026", "per la galleria")
+    page = text(client.get(f"/selections/{sid}"))
+    assert "Mostra 2026" in page and "per la galleria" in page and "Questa selezione è vuota" in page
+    assert "Mostra 2026" in text(client.get("/selections"))
+
+
+@pytest.mark.parametrize("name,message", [("", "ha bisogno di un nome"), ("x" * 81, "troppo lungo")])
+def test_a_bad_name_is_an_error_with_what_to_do(cat, name, message):
+    client, _, _ = cat
+    resp = client.post("/selections/new", data={"name": name})
+    assert resp.status_code == 400 and message in text(resp)
+
+
+def test_a_name_in_use_is_refused(cat):
+    client, _, _ = cat
+    _make(client, "Edit")
+    resp = client.post("/selections/new", data={"name": "edit"})
+    assert resp.status_code == 400 and "Esiste già una selezione" in text(resp)
+
+
+def test_a_selection_that_does_not_exist_is_a_404(cat):
+    client, _, _ = cat
+    for url in ("/selections/99", "/selections/99/export.csv", "/selections/99/delete"):
+        assert client.get(url).status_code == 404
+    assert client.post("/selections/99/update", data={"name": "x"}).status_code == 404
+
+
+def test_rename_and_note(cat):
+    client, _, _ = cat
+    sid = _make(client, "A")
+    assert client.post(f"/selections/{sid}/update", data={"name": "B", "note": "n"}).status_code == 303
+    assert "B" in text(client.get(f"/selections/{sid}")) and "n" in text(client.get("/selections"))
+
+
+# ---- adding from the grid ------------------------------------------------------------------------------------
+
+
+def test_ticked_photos_are_added_in_the_order_ticked_to_a_new_selection(cat):
+    client, ids, tmp = cat
+    resp = client.post("/selections/add", data={"ids": f"{ids[3]},{ids[0]},{ids[2]}", "selection": "new",
+                                                "new_name": "Prima"})
+    assert resp.status_code == 303
+    sid = int(urlparse(resp.headers["Location"]).path.rsplit("/", 1)[1])
+    assert _members(tmp, sid) == [ids[0], ids[2], ids[3]] or _members(tmp, sid) == [ids[3], ids[0], ids[2]]
+    # the ticks come in the order of the page, which is the order they are added in
+    assert _members(tmp, sid) == [ids[3], ids[0], ids[2]]
+
+
+def test_photos_are_added_to_an_existing_selection_and_the_page_says_so(cat):
+    client, ids, tmp = cat
+    sid = _make(client, "Edit")
+    resp = client.post("/selections/add", data={"ids": f"{ids[0]},{ids[1]}", "selection": str(sid),
+                                                "return": "/?page=2"})
+    location = resp.headers["Location"]
+    assert location.startswith("/?") and "page=2" in location
+    q = dict(parse_qsl(urlparse(location).query))
+    assert q["sel_added"] == "2" and q["sel_already"] == "0" and q["sel_id"] == str(sid)
+    html = text(client.get(location))
+    assert "Aggiunte 2 foto a «Edit»" in html and f'href="/selections/{sid}"' in html
+    again = text(client.get(client.post("/selections/add", data={"ids": f"{ids[1]},{ids[2]}", "selection": str(sid),
+                                                                "return": "/"}).headers["Location"]))
+    assert "Aggiunte 1 foto a «Edit»; 1 c'erano già" in again
+    same = text(client.get(client.post("/selections/add", data={"ids": f"{ids[1]}", "selection": str(sid),
+                                                               "return": "/"}).headers["Location"]))
+    assert "Erano già tutte in «Edit»" in same
+
+
+def test_all_the_results_are_added_in_the_grid_s_order_under_its_sort_and_filters(cat):
+    client, ids, tmp = cat
+    resp = client.post("/selections/add", data={"scope": "all", "filter_qs": "tags=beach&sort=date-asc&page=2",
+                                                "selection": "new", "new_name": "Plage"})
+    sid = int(urlparse(resp.headers["Location"]).path.rsplit("/", 1)[1])
+    assert _members(tmp, sid) == [ids[0], ids[1]]  # the beach photos, oldest first
+    resp = client.post("/selections/add", data={"scope": "all", "filter_qs": "sort=name-desc",
+                                                "selection": "new", "new_name": "Tutte"})
+    sid = int(urlparse(resp.headers["Location"]).path.rsplit("/", 1)[1])
+    assert _members(tmp, sid) == list(reversed(ids))  # IMG_5 .. IMG_0
+
+
+def test_adding_nothing_is_an_error(cat):
+    client, _, _ = cat
+    resp = client.post("/selections/add", data={"ids": "", "selection": "new", "new_name": "X"})
+    assert resp.status_code == 400 and "nessuna foto da aggiungere" in text(resp)
+    assert selections.list_all(db.connect(cat[2] / "catalog.db")) == []  # and no empty selection was made
+
+
+@pytest.mark.parametrize("data,status,message", [
+    ({"ids": "1", "selection": "new", "new_name": ""}, 400, "ha bisogno di un nome"),
+    ({"ids": "1", "selection": "999"}, 404, "non esiste più"),
+    ({"ids": "1", "selection": "abc"}, 400, "richiesta non è valida"),
+])
+def test_adding_with_a_bad_target_says_what_is_wrong(cat, data, status, message):
+    client, _, _ = cat
+    resp = client.post("/selections/add", data=data)
+    assert resp.status_code == status and message in text(resp)
+
+
+@pytest.mark.parametrize("target", ["https://evil.example/x", "//evil.example/x", "/ok\\\\evil", "javascript:alert(1)", ""])
+def test_the_page_to_return_to_is_always_on_this_server(cat, target):
+    client, ids, _ = cat
+    resp = client.post("/selections/add", data={"ids": str(ids[0]), "selection": "new", "new_name": "N" + str(abs(hash(target))),
+                                                "return": target})
+    location = resp.headers["Location"]
+    assert location.startswith("/selections/") and "evil" not in location
+
+
+def test_the_grid_offers_the_selections_in_its_bar(cat):
+    client, _, _ = cat
+    _make(client, "Edit finale")
+    html = text(client.get("/"))
+    bar = html.split('id="selection-bar"')[1].split("</form>")[0]
+    assert "Edit finale" in bar and "Nuova selezione…" in bar and 'id="selection-add-button"' in bar
+    assert 'id="selection-add"' in html and 'action="/selections/add"' in html
+
+
+def test_the_selection_script_fills_the_add_form(cat):
+    client, _, _ = cat
+    js = text(client.get("/static/selection.js"))
+    assert "add-ids" in js and "add-scope" in js and "selection-add-button" in js
+
+
+# ---- the page of a selection: order, taking out ----------------------------------------------------------------
+
+
+def _filled(client, ids, count=4, name="Edit"):
+    sid = _make(client, name)
+    client.post("/selections/add", data={"ids": ",".join(str(i) for i in ids[:count]), "selection": str(sid)})
+    return sid
+
+
+def test_the_page_shows_the_photos_in_order_and_can_reorder_and_take_out(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, ids)
+    page = text(client.get(f"/selections/{sid}"))
+    assert [int(n) for n in re.findall(r'class="card" href="/image/(\d+)', page)] == ids[:4]
+    client.post(f"/selections/{sid}/move", data={"image": ids[2], "dir": "up"})
+    assert _members(tmp, sid) == [ids[0], ids[2], ids[1], ids[3]]
+    client.post(f"/selections/{sid}/move", data={"image": ids[0], "dir": "up"})  # already first: nothing
+    assert _members(tmp, sid) == [ids[0], ids[2], ids[1], ids[3]]
+    client.post(f"/selections/{sid}/remove", data={"ids": str(ids[2])})
+    assert _members(tmp, sid) == [ids[0], ids[1], ids[3]]
+    assert db.connect(tmp / "catalog.db").execute("SELECT COUNT(*) FROM images").fetchone()[0] == 6
+
+
+def test_deleting_asks_first_and_keeps_the_photos(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, ids)
+    review = text(client.get(f"/selections/{sid}/delete"))
+    assert "Eliminare la selezione «Edit»" in review and "4 foto" in review
+    assert selections.get(db.connect(tmp / "catalog.db"), sid) is not None  # a GET deletes nothing
+    assert client.post(f"/selections/{sid}/delete").status_code == 303
+    assert selections.get(db.connect(tmp / "catalog.db"), sid) is None
+    assert db.connect(tmp / "catalog.db").execute("SELECT COUNT(*) FROM images").fetchone()[0] == 6
+
+
+def test_the_csv_lists_the_photos_in_order_and_defuses_formulas(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, [ids[2], ids[0]], count=2, name="Per il cliente / v2")
+    resp = client.get(f"/selections/{sid}/export.csv")
+    assert resp.mimetype == "text/csv"
+    assert 'filename="Per_il_cliente_v2.csv"' in resp.headers["Content-Disposition"]
+    lines = text(resp).splitlines()
+    assert lines[0] == "position,filename,path,date,camera,tags"
+    assert lines[1].startswith("1,IMG_2.jpg,") and lines[2].startswith("2,IMG_0.jpg,") and lines[2].endswith("beach")
+    assert viewer._csv_safe("=1+1") != "=1+1"  # the same helper as the grid's export
+
+
+# ---- copying the files -----------------------------------------------------------------------------------------
+
+
+def test_copying_from_the_page_writes_numbered_copies_and_says_what_it_did(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, [ids[4], ids[1]], count=2)
+    dest = tmp / "consegna"
+    resp = client.post(f"/selections/{sid}/copy", data={"dest": str(dest)})
+    assert resp.status_code == 200 and "Copiati 2 file" in text(resp)
+    assert sorted(p.name for p in dest.iterdir()) == ["01_IMG_4.jpg", "02_IMG_1.jpg"]
+    assert (dest / "01_IMG_4.jpg").read_bytes() == b"jpeg4"
+    again = text(client.post(f"/selections/{sid}/copy", data={"dest": str(dest)}))
+    assert "Copiati 0 file" in again and "2 file c'erano già e non sono stati sovrascritti" in again
+
+
+def test_copying_reports_what_cannot_be_seen(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, ids, count=2)
+    (tmp / "shots" / "IMG_1.jpg").unlink()
+    html = text(client.post(f"/selections/{sid}/copy", data={"dest": str(tmp / "out")}))
+    assert "Copiati 1 file" in html and "1 originali non si vedono" in html
+
+
+@pytest.mark.parametrize("dest,message", [("relative/out", "percorso completo"), ("", "percorso completo")])
+def test_copying_to_a_bad_destination_is_an_error_not_a_crash(cat, dest, message):
+    client, ids, _ = cat
+    sid = _filled(client, ids, count=1)
+    resp = client.post(f"/selections/{sid}/copy", data={"dest": dest})
+    assert resp.status_code == 400 and message in text(resp)
+
+
+def test_only_this_machine_s_browser_may_copy_files(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, ids, count=1)
+    resp = client.post(f"/selections/{sid}/copy", data={"dest": str(tmp / "out")},
+                       environ_overrides={"REMOTE_ADDR": "10.0.0.7"})
+    assert resp.status_code == 403 and not (tmp / "out").exists()
+    page = text(client.get(f"/selections/{sid}", environ_overrides={"REMOTE_ADDR": "10.0.0.7"}))
+    assert "Copia i file in una cartella" not in page  # and the form is not offered to others
+
+
+# ---- a photo's page ---------------------------------------------------------------------------------------------
+
+
+def test_a_photo_shows_its_selections_and_can_be_added_to_one(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, ids, count=2, name="Edit")
+    html = _detail(client, ids[0])
+    assert f'href="/selections/{sid}">Edit</a>' in html
+    html = _detail(client, ids[5])
+    assert "Questa foto non è in nessuna selezione" in html and "Aggiungi a una selezione" in html
+    resp = client.post("/selections/add", data={"ids": str(ids[5]), "selection": str(sid),
+                                                "return": f"/image/{ids[5]}"})
+    assert f"sel_id={sid}" in resp.headers["Location"] and resp.headers["Location"].startswith(f"/image/{ids[5]}?")
+    assert "Aggiunte 1 foto a «Edit»" in text(client.get(resp.headers["Location"]))
+    assert _members(tmp, sid) == [ids[0], ids[1], ids[5]]
+
+
+def test_previous_and_next_inside_a_selection_follow_its_order_and_back_returns_to_it(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, [ids[4], ids[1], ids[5]], count=3)
+    qs = f"selection={sid}"
+    first = _detail(client, ids[4], back=qs)
+    assert "1 di 3" in first and 'rel="prev"' not in first
+    assert f'class="back" href="/selections/{sid}"' in first and "Torna alla selezione" in first
+    nxt, nback = _link(first, "next")
+    assert nxt == ids[1] and nback == qs
+    second = _detail(client, nxt, back=nback)
+    assert "2 di 3" in second and _link(second, "prev")[0] == ids[4] and _link(second, "next")[0] == ids[5]
+    assert 'rel="next"' not in _detail(client, ids[5], back=qs)
+
+
+def test_a_photo_that_is_not_in_the_selection_falls_back_to_the_grid(cat):
+    client, ids, _ = cat
+    sid = _filled(client, ids, count=2)
+    html = _detail(client, ids[5], back=f"selection={sid}")
+    assert "Torna al catalogo" in html and "Torna alla selezione" not in html
+    assert _detail(client, ids[5], back="selection=99999")  # a selection that is gone: no crash
+
+
+# ---- strings -------------------------------------------------------------------------------------------------------
+
+
+def test_every_selection_error_has_a_message_and_an_action_in_both_languages():
+    for code in viewer.SELECTION_ERROR_CODES:
+        for lang, table in i18n.TRANSLATIONS.items():
+            assert f"coll.err.{code}" in table and f"coll.err.{code}.action" in table, (code, lang)
+
+
+def test_every_error_the_module_raises_is_a_known_code():
+    raised = set(re.findall(r'SelectionError\("([a-z_]+)"', Path(selections.__file__).read_text(encoding="utf-8")))
+    raised |= {"empty_selection", "bad_request"}  # raised by the viewer
+    assert raised <= set(viewer.SELECTION_ERROR_CODES)
+
+
+def test_the_pages_are_in_english_too(cat):
+    client, ids, _ = cat
+    sid = _filled(client, ids, count=2)
+    client.set_cookie("lang", "en")
+    assert "A selection (an \"edit\")" in text(client.get("/selections"))
+    assert "Copy the files to a folder" in text(client.get(f"/selections/{sid}"))
+    assert "Delete the selection" in text(client.get(f"/selections/{sid}/delete"))

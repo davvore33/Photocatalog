@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ t('coll.copy_done_title') }} - Photocatalog{% endblock %}
+{% block content %}
+{% from "_notice.html" import notice with context %}
+<h1>{{ t('coll.copy_done_title') }}</h1>
+{{ notice('info', t('coll.copy_summary', n=report.copied | length, dest=report.dest)) }}
+{% if report.existing %}{{ notice('warning', t('coll.copy_existing', n=report.existing | length), action=t('coll.copy_existing_action')) }}{% endif %}
+{% if report.missing %}{{ notice('warning', t('coll.copy_missing', n=report.missing | length), action=t('coll.copy_missing_action'), detail=report.missing | join('\n')) }}{% endif %}
+{% if report.failed %}{{ notice('error', t('coll.copy_failed', n=report.failed | length), action=t('coll.copy_failed_action'), detail=report.failed | map('join', ': ') | join('\n')) }}{% endif %}
+<p class="muted">{{ t('coll.copy_scan_hint') }}</p>
+<p class="form-actions"><a class="back" href="{{ url_for('selection_page', sid=sel.id) }}">{{ t('coll.back_to_selection') }}</a></p>
+{% endblock %}

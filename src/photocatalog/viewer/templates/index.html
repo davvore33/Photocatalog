@@ -8,6 +8,13 @@
 <h1 class="sr-only">{{ t('index.heading') }}</h1>
 {# The selection (selection.js) is only offered when a script runs: the bar and the checkboxes stay
    hidden until the "Select" button in the status bar is pressed. #}
+{# Adding to a selection is a POST; its fields sit in the bar through the `form` attribute (a form cannot nest). #}
+<form id="selection-add" method="post" action="{{ url_for('selection_add') }}" hidden>
+  <input type="hidden" name="ids" id="add-ids" value="">
+  <input type="hidden" name="scope" id="add-scope" value="">
+  <input type="hidden" name="filter_qs" value="{{ filter_qs }}">
+  <input type="hidden" name="return" value="{{ url_for('index') }}{{ '?' + back_qs if back_qs else '' }}">
+</form>
 <form id="selection-bar" class="selection-bar" method="get" action="{{ url_for('remove_selected') }}" hidden
       data-total="{{ total }}" data-none="{{ t('sel.none') }}" data-one="{{ t('sel.count_one', n='{n}') }}"
       data-many="{{ t('sel.count_many', n='{n}') }}" data-all="{{ t('sel.all_selected', n='{n}') }}">
@@ -21,6 +28,15 @@
     <button type="button" data-act="all">{{ t('sel.select_all', n=total) }}</button>
   {% endif %}
   <button type="button" data-act="clear">{{ t('sel.clear') }}</button>
+  <span class="bar-add">
+    <label class="sr-only" for="add-target">{{ t('coll.add_pick') }}</label>
+    <select id="add-target" name="selection" form="selection-add">
+      {% for s in all_selections %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}
+      <option value="new">{{ t('coll.add_new_option') }}</option>
+    </select>
+    <input type="text" name="new_name" form="selection-add" maxlength="80" placeholder="{{ t('coll.add_new_name') }}" aria-label="{{ t('coll.add_new_name') }}">
+    <button type="submit" form="selection-add" id="selection-add-button" disabled>{{ t('coll.add_button') }}</button>
+  </span>
   <button type="submit" id="selection-remove" class="danger" disabled>{{ t('sel.remove') }}</button>
 </form>
 <div class="grid">

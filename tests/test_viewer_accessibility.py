@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from photocatalog import config, db
+from photocatalog import config, db, selections
 from photocatalog.viewer import i18n
 from photocatalog.viewer.app import create_app
 
@@ -121,6 +121,9 @@ def pages(tmp_path, monkeypatch):
                                   "exif_datetime_original": "2024:03:05 10:00:01", "exif_camera_model": "Canon R6",
                                   "burst_id": 5})
     db.set_tags(conn, here, ["beach"])
+    chosen = selections.create(conn, "Mostra 2026", "per la galleria")
+    selections.add(conn, chosen, [ok, here])
+    selections.create(conn, "Vuota")
     conn.close()
 
     app = create_app(tmp_path / "catalog.db")
@@ -148,6 +151,14 @@ def pages(tmp_path, monkeypatch):
         "remove-many": f"/remove-selected?ids={ok},{here}",
         "remove-many-all": "/remove-selected?scope=all&filter_qs=tags%3Dbeach",
         "remove-many-empty": ("/remove-selected", {"ids": ""}, 400),  # the error page for no selection
+        "selections": "/selections",
+        "selection": f"/selections/{chosen}",
+        "selection-empty": f"/selections/{chosen + 1}",
+        "selection-delete": f"/selections/{chosen}/delete",
+        "selection-copied": (f"/selections/{chosen}/copy", {"dest": str(tmp_path / "out")}),
+        "selection-error": ("/selections/new", {"name": ""}, 400),
+        "selection-add-error": ("/selections/add", {"ids": ""}, 400),
+        "detail-in-selection": f"/image/{ok}?back=selection%3D{chosen}",
     }
 
     def fetch(name: str, lang: str) -> str:
@@ -169,7 +180,8 @@ def pages(tmp_path, monkeypatch):
 
 NAMES = ["grid", "grid-filtered", "grid-no-results", "folders", "folder-open", "detail", "detail-error",
          "scan", "scan-notfound", "scan-remote", "remove", "remove-file-missing", "edit", "edit-review",
-         "edit-error", "file-error"]
+         "edit-error", "file-error", "selections", "selection", "selection-empty", "selection-delete",
+         "selection-copied", "selection-error", "selection-add-error", "detail-in-selection"]
 
 
 @pytest.mark.parametrize("lang", ["it", "en"])
@@ -195,8 +207,12 @@ def test_page_passes_the_structural_checks(pages, name, lang):
     for img in page.imgs:
         assert "alt" in img, (where, img)
     # a hidden element is filled in by a script when it is shown (the scan badge, the stop button)
+    # (a link that is aria-hidden and out of the tab order is a duplicate of a named link next to it,
+    # like the picture of a selection that its title already links to: nothing reaches it)
     for item in (*page.controls, *page.buttons, *page.links):
-        if not item["hidden"]:
+        a = item["attrs"]
+        unreachable = a.get("aria-hidden") == "true" and a.get("tabindex") == "-1"
+        if not item["hidden"] and not unreachable:
             assert _name(item, page), (where, item["tag"], item["attrs"])
 
 

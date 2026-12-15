@@ -16,7 +16,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse
 from werkzeug.datastructures import MultiDict
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_file, url_for
 
-from .. import bursts, config, db, filemods, logging_setup, photoedit, providers, thumbnails
+from .. import bursts, config, db, filemods, logging_setup, photoedit, providers, selections, thumbnails
 from ..filemods import FileChangeError
 from . import i18n, jobs
 
@@ -37,6 +37,11 @@ FILE_ERROR_CODES = (
 BULK_CONFIRM_ABOVE = 50
 
 BURSTS_PER_PAGE = 10
+# Codes of selections.SelectionError, each with `coll.err.<code>` and `.action` strings (a test checks).
+SELECTION_ERROR_CODES = (
+    "name_empty", "name_long", "name_taken", "not_found", "dest_relative", "dest_not_folder",
+    "dest_parent_missing", "dest_failed", "empty_selection", "bad_request",
+)
 
 ORIENTATIONS = ("landscape", "portrait", "square")
 
@@ -564,6 +569,7 @@ def create_app(db_path: Path) -> Flask:
             tree=date_tree(conn, filters),
             filtered=any(v for k, v in filters.items() if k not in NOT_FILTERS),
             back_qs=request.query_string.decode(),
+            all_selections=selections.list_all(conn, covers=0),
             **_filter_options(conn),
         )
 
@@ -956,11 +962,26 @@ def create_app(db_path: Path) -> Flask:
         exif = json.loads(row["exif_json"]) if row["exif_json"] else {}
         palette = json.loads(row["palette_json"]) if row["palette_json"] else []
 
-        # Previous / next photo: the grid's own order under the filters the grid had (`back`).
+        # Previous / next photo: the grid's own order under the filters the grid had (`back`), or,
+        # when the photo was opened from a saved selection (`back=selection=<id>`), the selection's.
         back_qs = request.args.get("back", "")
         back_args = MultiDict(parse_qsl(back_qs))
+        in_selection = None
+        order: list[int] = []
+        if re.fullmatch(r"[0-9]{1,18}", back_args.get("selection", "")):
+            candidate = selections.get(conn, int(back_args["selection"]))
+            order = selections.member_ids(conn, candidate["id"]) if candidate else []
+            in_selection = candidate if image_id in order else None
         where, params, back_filters = _parse_filters(back_args)
-        pos = _grid_position(conn, where, params, image_id, back_filters["sort"])
+        if in_selection is not None:
+            index = order.index(image_id)
+            pos = {
+                "place": index, "total": len(order),
+                "prev": order[index - 1] if index else None,
+                "next": order[index + 1] if index + 1 < len(order) else None,
+            }
+        else:
+            pos = _grid_position(conn, where, params, image_id, back_filters["sort"])
 
         def grid_page(place: int | None) -> int | None:
             return None if place is None else place // config.DEFAULT_PAGE_SIZE + 1
@@ -969,7 +990,7 @@ def create_app(db_path: Path) -> Flask:
             """The grid's query with `page` set to the page that holds the photo at `place`, so
             that "back to the grid" lands where the person is after stepping through photos."""
             page = grid_page(place)
-            if page is None:
+            if page is None or in_selection is not None:
                 return back_qs
             kept = [(k, v) for k, v in parse_qsl(back_qs) if k != "page"]
             return urlencode(kept + ([("page", page)] if page > 1 else []))
@@ -992,10 +1013,164 @@ def create_app(db_path: Path) -> Flask:
             exif=exif,
             palette=palette,
             back_qs=back_for(place),
+            back_url=url_for("selection_page", sid=in_selection["id"]) if in_selection is not None else None,
+            in_selections=selections.memberships(conn, image_id),
+            all_selections=selections.list_all(conn, covers=0),
+            selection_context=in_selection,
             files_allowed=config.FILES_ALLOW_CHANGES,
             can_rewrite=filemods.can_rewrite(Path(row["path"])),
             edited=request.args.get("edited") == "1",
         )
+
+    # ---- saved selections ("an edit"): selections.py ----
+
+    def _selection_error(err: selections.SelectionError, status: int = 400):
+        lang = current_lang()
+        code = err.code if err.code in SELECTION_ERROR_CODES else "bad_request"
+        return _result(
+            "error", i18n.translate(lang, f"coll.err.{code}"), status=status,
+            action=i18n.translate(lang, f"coll.err.{code}.action"), detail=err.detail,
+        )
+
+    def _safe_return(target: str, fallback: str) -> str:
+        """Where to go back to after a POST: a path on this server, never another site."""
+        if target.startswith("/") and not target.startswith("//") and not re.search(r"[\\\r\n]", target):
+            return target
+        return fallback
+
+    def _with_params(url: str, **params) -> str:
+        parts = urlparse(url)
+        query = [(k, v) for k, v in parse_qsl(parts.query) if k not in params]
+        return parts._replace(query=urlencode(query + list(params.items()))).geturl()
+
+    @app.context_processor
+    def selection_flash():
+        """The line "Added 3 photos to «X»" a page shows after photos were added (sel_added, sel_id)."""
+        def flash():
+            added = request.args.get("sel_added", "")
+            ident = request.args.get("sel_id", "")
+            if not (added.isdigit() and ident.isdigit()) or len(added) > 9 or len(ident) > 18:
+                return None
+            chosen = selections.get(get_conn(), int(ident))
+            if chosen is None:
+                return None
+            already = request.args.get("sel_already", "")
+            return {
+                "added": int(added), "already": int(already) if already.isdigit() and len(already) <= 9 else 0,
+                "name": chosen["name"], "id": chosen["id"],
+            }
+        return {"selection_flash": flash}
+
+    @app.route("/selections")
+    def selections_page():
+        return render_template("selections.html", items=selections.list_all(get_conn()))
+
+    @app.route("/selections/new", methods=["POST"])
+    def selection_new():
+        try:
+            sid = selections.create(get_conn(), request.form.get("name", ""), request.form.get("note", ""))
+        except selections.SelectionError as err:
+            return _selection_error(err)
+        return redirect(url_for("selection_page", sid=sid), 303)
+
+    def _selection_or_404(sid: int):
+        chosen = selections.get(get_conn(), sid)
+        if chosen is None:
+            abort(404)
+        return chosen
+
+    @app.route("/selections/<int:sid>")
+    def selection_page(sid: int):
+        chosen = _selection_or_404(sid)
+        return render_template(
+            "selection.html", sel=chosen, rows=selections.members(get_conn(), sid),
+            local=request.remote_addr in _LOOPBACK_ADDRS,
+        )
+
+    @app.route("/selections/<int:sid>/update", methods=["POST"])
+    def selection_update(sid: int):
+        _selection_or_404(sid)
+        try:
+            selections.update(get_conn(), sid, request.form.get("name", ""), request.form.get("note", ""))
+        except selections.SelectionError as err:
+            return _selection_error(err)
+        return redirect(url_for("selection_page", sid=sid), 303)
+
+    @app.route("/selections/<int:sid>/delete", methods=["GET", "POST"])
+    def selection_delete(sid: int):
+        chosen = _selection_or_404(sid)
+        if request.method == "GET":
+            return render_template("selection_delete.html", sel=chosen)
+        selections.delete(get_conn(), sid)
+        return redirect(url_for("selections_page"), 303)
+
+    @app.route("/selections/add", methods=["POST"])
+    def selection_add():
+        """Add the photos ticked in the grid (or all its results) or one photo to a selection, an
+        existing one or a new one. Nothing is lost by it (take them out again), so no review page."""
+        conn = get_conn()
+        rows, _all = _selected_rows(conn)
+        if not rows:
+            return _selection_error(selections.SelectionError("empty_selection"))
+        target = request.form.get("selection", "new")
+        try:
+            if target in ("", "new"):
+                sid = selections.create(conn, request.form.get("new_name", ""))
+            elif re.fullmatch(r"[0-9]{1,18}", target):
+                sid = int(target)
+            else:
+                raise selections.SelectionError("bad_request")
+            added, already = selections.add(conn, sid, [r["id"] for r in rows])
+        except selections.SelectionError as err:
+            return _selection_error(err, 404 if err.code == "not_found" else 400)
+        go = _safe_return(request.form.get("return", ""), url_for("selection_page", sid=sid))
+        return redirect(_with_params(go, sel_added=added, sel_already=already, sel_id=sid), 303)
+
+    @app.route("/selections/<int:sid>/remove", methods=["POST"])
+    def selection_remove(sid: int):
+        _selection_or_404(sid)
+        ids = [int(n) for n in re.findall(r"\d+", request.form.get("ids", "")) if len(n) <= 18]
+        selections.remove(get_conn(), sid, ids)
+        return redirect(url_for("selection_page", sid=sid), 303)
+
+    @app.route("/selections/<int:sid>/move", methods=["POST"])
+    def selection_move(sid: int):
+        _selection_or_404(sid)
+        image_id = request.form.get("image", "")
+        if re.fullmatch(r"[0-9]{1,18}", image_id):
+            selections.move(get_conn(), sid, int(image_id), -1 if request.form.get("dir") == "up" else 1)
+        return redirect(url_for("selection_page", sid=sid) + f"#photo-{image_id}" if image_id.isdigit() else url_for("selection_page", sid=sid), 303)
+
+    @app.route("/selections/<int:sid>/export.csv")
+    def selection_csv(sid: int):
+        chosen = _selection_or_404(sid)
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(["position", "filename", "path", "date", "camera", "tags"])
+        for row in selections.members(get_conn(), sid):
+            writer.writerow([_csv_safe(v) for v in (
+                row["position"], Path(row["path"]).name, row["path"],
+                (row["exif_datetime_original"] or "").replace(":", "-", 2), row["exif_camera_model"] or "",
+                row["tag_list"] or "",
+            )])
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", chosen["name"]).strip("_") or "selection"
+        return Response(
+            out.getvalue(), mimetype="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{name}.csv"'},
+        )
+
+    @app.route("/selections/<int:sid>/copy", methods=["POST"])
+    def selection_copy(sid: int):
+        """Copy the selection's originals into a folder (they are only read). It writes files on
+        this machine, so only its own browser may ask, like the actions on a photo's file."""
+        if request.remote_addr not in _LOOPBACK_ADDRS:
+            abort(403)
+        chosen = _selection_or_404(sid)
+        try:
+            report = selections.copy_files(get_conn(), sid, request.form.get("dest", ""))
+        except selections.SelectionError as err:
+            return _selection_error(err)
+        return render_template("selection_copied.html", sel=chosen, report=report)
 
     # ---- removing and editing a photo (INV-2 as amended: see photoedit.py) ----
 
@@ -1068,8 +1243,10 @@ def create_app(db_path: Path) -> Flask:
             args = MultiDict(
                 (k, v) for k, v in parse_qsl(request.values.get("filter_qs", "")) if k != "page"
             )
-            where, params, _ = _parse_filters(args)
-            return conn.execute(f"SELECT id, path, file_hash FROM images WHERE {where}", params).fetchall(), True
+            where, params, shown = _parse_filters(args)
+            return conn.execute(
+                f"SELECT id, path, file_hash FROM images WHERE {where} ORDER BY {_order_by(shown['sort'])[0]}", params
+            ).fetchall(), True
         ids = list(dict.fromkeys(
             n for n in (int(d) for d in re.findall(r"\d+", request.values.get("ids", ""))) if n <= 2**63 - 1
         ))  # SQLite integers stop at 2**63-1: anything bigger is no id (and would raise)
@@ -1079,7 +1256,8 @@ def create_app(db_path: Path) -> Flask:
             rows += conn.execute(
                 f"SELECT id, path, file_hash FROM images WHERE id IN ({','.join('?' * len(chunk))})", chunk
             ).fetchall()
-        return rows, False
+        place = {image_id: i for i, image_id in enumerate(ids)}
+        return sorted(rows, key=lambda r: place[r["id"]]), False  # the order the ticks came in
 
     @app.route("/remove-selected", methods=["GET", "POST"])
     def remove_selected():

@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ t('coll.delete_title', name=sel.name) }} - Photocatalog{% endblock %}
+{% block content %}
+<h1>{{ t('coll.delete_title', name=sel.name) }}</h1>
+<p>{{ t('coll.delete_intro', n=sel.n) }}</p>
+<form method="post" action="{{ url_for('selection_delete', sid=sel.id) }}" class="manage-form">
+  <button type="submit" class="danger">{{ t('coll.delete_button') }}</button>
+</form>
+<p><a class="back" href="{{ url_for('selection_page', sid=sel.id) }}">{{ t('files.cancel') }}</a></p>
+{% endblock %}

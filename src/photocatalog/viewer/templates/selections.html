@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ t('coll.list_title') }} - Photocatalog{% endblock %}
+{% block content %}
+<h1>{{ t('coll.list_title') }}</h1>
+<p class="muted">{{ t('coll.list_intro') }}</p>
+
+{% if items %}
+  <ul class="selection-list">
+    {% for s in items %}
+      <li class="selection-card">
+        {% if s.covers %}
+        <a class="selection-covers" href="{{ url_for('selection_page', sid=s.id) }}" aria-hidden="true" tabindex="-1">
+          {% for image_id in s.covers %}<img loading="lazy" src="{{ url_for('thumb', image_id=image_id) }}" alt="">{% endfor %}
+        </a>
+        {% else %}
+        <div class="selection-covers" aria-hidden="true"></div>
+        {% endif %}
+        <h2><a href="{{ url_for('selection_page', sid=s.id) }}">{{ s.name }}</a></h2>
+        <p class="muted">{{ t('coll.count_one') if s.n == 1 else t('coll.count_many', n=s.n) }}{% if s.note %} · {{ s.note }}{% endif %}</p>
+      </li>
+    {% endfor %}
+  </ul>
+{% else %}
+  <div class="empty-state"><p class="empty-title">{{ t('coll.empty') }}</p></div>
+{% endif %}
+
+<h2>{{ t('coll.new_heading') }}</h2>
+<form method="post" action="{{ url_for('selection_new') }}" class="manage-form">
+  <label class="field">
+    <span class="field-label">{{ t('coll.name_label') }}</span>
+    <input type="text" name="name" maxlength="80" required>
+  </label>
+  <label class="field">
+    <span class="field-label">{{ t('coll.note_label') }}</span>
+    <input type="text" name="note">
+  </label>
+  <button type="submit">{{ t('coll.create') }}</button>
+</form>
+{% endblock %}
