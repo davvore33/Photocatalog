@@ -46,10 +46,62 @@ ORIENTATIONS = ("landscape", "portrait", "square")
 FORMAT_ALIASES = {"jpeg": "jpg", "jpe": "jpg", "tiff": "tif", "heif": "heic"}
 FORMAT_SPELLINGS = {"jpg": ("jpg", "jpeg", "jpe"), "tif": ("tif", "tiff"), "heic": ("heic", "heif")}
 
-# The order of the grid. `id` last makes it total (photos taken in the same second and added in
-# the same scan tie on the other two) and is what the index idx_images_sort already ends with, so
-# no sort is needed. The detail page's previous/next (_neighbours) follow exactly this order.
-GRID_ORDER = "exif_datetime_original DESC, added_at DESC, id"
+# How the grid is ordered: `sort=<criterion>-<direction>`; no `sort` is date-desc, the order the
+# grid always had. Each criterion is a list of (SQL expression, can be NULL), most significant first,
+# followed by `id` to make the order total (photos of one second and one scan tie). The expressions
+# are the ones the indexes in db.LATE_INDEXES are built on, so no ORDER BY needs a sort (a test checks
+# it): that is why the tie-break direction is a rule and not a taste (see _id_direction).
+SORT_OPTIONS = ("date-desc", "date-asc", "name-asc", "name-desc", "size-desc", "size-asc", "added-desc", "added-asc")
+DEFAULT_SORT = "date-desc"
+# `sort` is how the photos are shown, not which ones: it must not count as a filter (the grid's
+# "filtered" state, the removal page's "this is the whole catalog" warning).
+NOT_FILTERS = ("tag_mode", "sort")
+_SORT_KEYS = {
+    "date": [("images.exif_datetime_original", True), ("images.added_at", False)],  # undated last, both ways
+    "name": [(db.NAME_SORT_EXPR, False), ("images.path", False)],  # the file name, whatever the folder
+    "size": [("images.file_size", False)],
+    "added": [("images.added_at", False)],
+}
+
+
+def _sort_parts(sort: str) -> tuple[list[tuple[str, bool]], str, str]:
+    """(keys, direction, tie-break direction) of a sort option."""
+    sort = sort if sort in SORT_OPTIONS else DEFAULT_SORT
+    criterion, _, direction = sort.partition("-")
+    return _SORT_KEYS[criterion], direction, _id_direction(sort)
+
+
+def _id_direction(sort: str) -> str:
+    """The direction `id` is sorted in after the other keys. An index lists equal keys by rowid
+    ascending and a scan backwards lists them descending, so to serve both a sort and its reverse
+    from one index the id follows the sort's direction. The exception is the original order (date,
+    newest first), whose index idx_images_sort is declared DESC on its two columns and has the
+    rowid ascending."""
+    return "asc" if sort == DEFAULT_SORT else sort.partition("-")[2]
+
+
+def _order_terms(keys, direction: str, nulls_last: bool, id_direction: str) -> str:
+    terms = []
+    for expr, nullable in keys:
+        # SQLite puts NULL first when ascending and last when descending.
+        if nullable and nulls_last and direction == "asc":
+            terms.append(f"({expr} IS NULL)")
+        if nullable and not nulls_last and direction == "desc":
+            terms.append(f"({expr} IS NULL) DESC")
+        terms.append(f"{expr} {direction.upper()}")
+    terms.append(f"images.id {id_direction.upper()}")
+    return ", ".join(terms)
+
+
+def _order_by(sort: str) -> tuple[str, str]:
+    """The ORDER BY of the grid for a sort option, and the exact reverse (to find the previous
+    photo). Undated photos come last in the date sort whichever way it goes."""
+    keys, direction, id_dir = _sort_parts(sort)
+    flip = {"asc": "desc", "desc": "asc"}
+    return (
+        _order_terms(keys, direction, True, id_dir),
+        _order_terms(keys, flip[direction], False, flip[id_dir]),
+    )
 
 EXPORT_COLUMNS = [
     "filename",
@@ -168,6 +220,9 @@ def _parse_filters(args) -> tuple[str, list, dict]:
     burst = args.get("burst", "").strip()  # "1": photos in any burst; a number: that burst only
     if burst != "1" and not re.fullmatch(r"[0-9]{1,18}", burst):
         burst = ""
+    sort = args.get("sort", "").strip()
+    if sort not in SORT_OPTIONS or sort == DEFAULT_SORT:
+        sort = ""  # the default is not written into addresses
     fmt = args.get("format", "").strip().lower().lstrip(".")
     fmt = FORMAT_ALIASES.get(fmt, fmt) if re.fullmatch(r"[a-z0-9]{1,8}", fmt) else ""
 
@@ -249,6 +304,7 @@ def _parse_filters(args) -> tuple[str, list, dict]:
         "inferred": "1" if inferred else "",
         "burst": burst,  # a string too, for url_for()
         "format": fmt,
+        "sort": sort,
     }
     return " AND ".join(clauses), params, filters
 
@@ -296,6 +352,7 @@ def _formats(conn: sqlite3.Connection) -> list[str]:
 def _filter_options(conn: sqlite3.Connection) -> dict:
     """What the filter bar offers (cameras, colors, formats), shared by the grid and the folders."""
     return {
+        "sort_options": SORT_OPTIONS,
         "formats": _formats(conn),
         "cameras": [
             r["exif_camera_model"]
@@ -314,41 +371,65 @@ def _filter_options(conn: sqlite3.Connection) -> dict:
     }
 
 
-def _grid_position(conn: sqlite3.Connection, where: str, params: list, image) -> dict:
+def _position_clause(keys, direction: str, id_direction: str, values: list, follows: bool) -> tuple[str, list]:
+    """SQL (and its parameters) for "the photos that come after (follows) or before the one whose
+    key values are `values`", in the order _order_by gives: for each key, the earlier keys equal
+    and this one past it. A key that can be NULL has the NULLs last: a NULL is after every value
+    and equal only to NULL."""
+    items = [(expr, nullable, direction) for expr, nullable in keys] + [("images.id", False, id_direction)]
+    alternatives: list[str] = []
+    params: list = []
+    for j, (expr, nullable, dir_) in enumerate(items):
+        value = values[j]
+        parts: list[str] = []
+        part_params: list = []
+        for (e, _n, _d), v in zip(items[:j], values[:j]):
+            if v is None:
+                parts.append(f"{e} IS NULL")
+            else:
+                parts.append(f"{e} = ?")
+                part_params.append(v)
+        op = "<" if (dir_ == "asc") != follows else ">"
+        if nullable and value is None:
+            if follows:
+                continue  # nothing is after a NULL within the NULLs
+            parts.append(f"{expr} IS NOT NULL")
+        elif nullable and follows:
+            parts.append(f"({expr} {op} ? OR {expr} IS NULL)")
+            part_params.append(value)
+        else:
+            parts.append(f"{expr} {op} ?")
+            part_params.append(value)
+        alternatives.append("(" + " AND ".join(parts) + ")")
+        params += part_params
+    return ("(" + " OR ".join(alternatives) + ")" if alternatives else "0"), params
+
+
+def _grid_position(conn: sqlite3.Connection, where: str, params: list, image_id: int, sort: str = "") -> dict:
     """Where a photo stands among the grid's results: its place (0-based), how many there are
-    and the ids of the photos before and after it, in the grid's own order (GRID_ORDER). The photo
-    need not be in the results (a link kept from an old filter): the neighbours are then the ones
-    that would surround it, and `place` is None."""
-    d, a, i = image["exif_datetime_original"], image["added_at"], image["id"]
-    col, add = "images.exif_datetime_original", "images.added_at"
-    # Grid order: date newest first with the undated last, then added_at newest first, then id.
-    if d is None:
-        before = f"({col} IS NOT NULL OR {add} > ? OR ({add} = ? AND images.id < ?))"
-        before_p = [a, a, i]
-        after = f"({col} IS NULL AND ({add} < ? OR ({add} = ? AND images.id > ?)))"
-        after_p = [a, a, i]
-    else:
-        before = (f"({col} > ? OR ({col} = ? AND {add} > ?) "
-                  f"OR ({col} = ? AND {add} = ? AND images.id < ?))")
-        before_p = [d, d, a, d, a, i]
-        after = (f"({col} IS NULL OR {col} < ? OR ({col} = ? AND {add} < ?) "
-                 f"OR ({col} = ? AND {add} = ? AND images.id > ?))")
-        after_p = [d, d, a, d, a, i]
+    and the ids of the photos before and after it, in the grid's own order (_order_by, for the
+    grid's sort). The photo need not be in the results (a link kept from an old filter): the
+    neighbours are then the ones that would surround it, and `place` is None."""
+    keys, direction, id_dir = _sort_parts(sort)
+    exprs = ", ".join([expr for expr, _ in keys] + ["images.id"])
+    values = list(conn.execute(f"SELECT {exprs} FROM images WHERE images.id = ?", (image_id,)).fetchone())
+    before, before_p = _position_clause(keys, direction, id_dir, values, follows=False)
+    after, after_p = _position_clause(keys, direction, id_dir, values, follows=True)
+    forward, backward = _order_by(sort)
     total, found = conn.execute(
-        f"SELECT COUNT(*), COALESCE(MAX(images.id = ?), 0) FROM images WHERE {where}", [i, *params]
+        f"SELECT COUNT(*), COALESCE(MAX(images.id = ?), 0) FROM images WHERE {where}", [image_id, *params]
     ).fetchone()
-    in_results = bool(found)
     place = (
         conn.execute(f"SELECT COUNT(*) FROM images WHERE {where} AND {before}", [*params, *before_p]).fetchone()[0]
-        if in_results else None
+        if found else None
     )
     prev_row = conn.execute(
-        f"SELECT images.id FROM images WHERE {where} AND {before} "
-        f"ORDER BY {col} ASC, {add} ASC, images.id DESC LIMIT 1", [*params, *before_p]
+        f"SELECT images.id FROM images WHERE {where} AND {before} ORDER BY {backward} LIMIT 1",
+        [*params, *before_p],
     ).fetchone()
     next_row = conn.execute(
-        f"SELECT images.id FROM images WHERE {where} AND {after} "
-        f"ORDER BY {col} DESC, {add} DESC, images.id ASC LIMIT 1", [*params, *after_p]
+        f"SELECT images.id FROM images WHERE {where} AND {after} ORDER BY {forward} LIMIT 1",
+        [*params, *after_p],
     ).fetchone()
     return {
         "place": place,
@@ -463,7 +544,7 @@ def create_app(db_path: Path) -> Flask:
         offset = (page - 1) * page_size
         list_sql = (
             f"SELECT id, path FROM images WHERE {where} "
-            f"ORDER BY {GRID_ORDER} "
+            f"ORDER BY {_order_by(filters['sort'])[0]} "
             "LIMIT ? OFFSET ?"
         )
         rows = conn.execute(list_sql, [*params, page_size, offset]).fetchall()
@@ -480,7 +561,7 @@ def create_app(db_path: Path) -> Flask:
             total_pages=total_pages,
             filters=filters,
             tree=date_tree(conn, filters),
-            filtered=any(v for k, v in filters.items() if k != "tag_mode"),
+            filtered=any(v for k, v in filters.items() if k not in NOT_FILTERS),
             back_qs=request.query_string.decode(),
             **_filter_options(conn),
         )
@@ -793,7 +874,7 @@ def create_app(db_path: Path) -> Flask:
 
     @app.route("/export.csv")
     def export_csv():
-        where, params, _filters = _parse_filters(request.args)
+        where, params, export_filters = _parse_filters(request.args)
         db_path = app.config["DB_PATH"]
         # Tags come from a correlated subquery (one pass, no query per row), and only the
         # exported columns are read: exif_json alone averages tens of KB per image.
@@ -806,7 +887,7 @@ def create_app(db_path: Path) -> Flask:
             " JOIN image_tags it ON it.tag_id = t.id WHERE it.image_id = images.id "
             " ORDER BY t.name)) AS tag_list "
             f"FROM images WHERE {where} "
-            "ORDER BY exif_datetime_original DESC, added_at DESC"
+            f"ORDER BY {_order_by(export_filters['sort'])[0]}"
         )
 
         def generate():
@@ -877,8 +958,8 @@ def create_app(db_path: Path) -> Flask:
         # Previous / next photo: the grid's own order under the filters the grid had (`back`).
         back_qs = request.args.get("back", "")
         back_args = MultiDict(parse_qsl(back_qs))
-        where, params, _filters = _parse_filters(back_args)
-        pos = _grid_position(conn, where, params, row)
+        where, params, back_filters = _parse_filters(back_args)
+        pos = _grid_position(conn, where, params, image_id, back_filters["sort"])
 
         def grid_page(place: int | None) -> int | None:
             return None if place is None else place // config.DEFAULT_PAGE_SIZE + 1
@@ -1016,7 +1097,7 @@ def create_app(db_path: Path) -> Flask:
             active = _parse_filters(MultiDict(parse_qsl(filter_qs)))[2]
             return render_template(
                 "remove_many.html", n=n, sample=[r["id"] for r in rows[:12]], scope_all=scope_all,
-                unfiltered=scope_all and not any(v for k, v in active.items() if k != "tag_mode"),
+                unfiltered=scope_all and not any(v for k, v in active.items() if k not in NOT_FILTERS),
                 needs_check=needs_check, ids=request.values.get("ids", ""), filter_qs=filter_qs,
                 back_qs=request.values.get("back", ""),
             )

@@ -289,15 +289,6 @@ def test_an_unknown_photo_is_still_a_404(photos):
     assert client.get("/image/99999").status_code == 404
 
 
-def test_the_grid_order_needs_no_sort_even_with_the_last_key(photos, tmp_path):
-    conn = db.connect(tmp_path / "catalog.db")
-    plan = " ".join(r[3] for r in conn.execute(f"EXPLAIN QUERY PLAN SELECT id, path FROM images ORDER BY {viewer.GRID_ORDER} LIMIT 60"))
-    plan += " ".join(r[3] for r in conn.execute(
-        "EXPLAIN QUERY PLAN SELECT id FROM images ORDER BY exif_datetime_original ASC, added_at ASC, id DESC LIMIT 1"))
-    conn.close()
-    assert "TEMP B-TREE" not in plan.upper()
-
-
 def test_the_arrow_key_script_is_served_and_loaded_by_the_detail_page(photos):
     client, _ = photos
     html = _detail(client, _grid_order(client)[0])

@@ -24,6 +24,18 @@
   </details>
 
   <details class="fsec" open>
+    <summary>{{ t('lib.sec_sort') }}</summary>
+    <label class="field">
+      <span class="field-label">{{ t('index.sort_label') }}</span>
+      <select name="sort">
+        {% for option in sort_options %}
+          <option value="{{ option }}" {% if option == (filters.sort or sort_options[0]) %}selected{% endif %}>{{ t('sort.' + option) }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </details>
+
+  <details class="fsec" open>
     <summary>{{ t('lib.sec_photo') }}</summary>
     <label class="field">
       <span class="field-label">{{ t('index.camera_label') }}</span>
