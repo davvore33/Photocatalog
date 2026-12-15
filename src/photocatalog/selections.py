@@ -96,6 +96,15 @@ def list_all(conn: sqlite3.Connection, covers: int = 4) -> list[dict]:
     return out
 
 
+def names(conn: sqlite3.Connection) -> list[dict]:
+    """Just `id` and `name`, newest first (one query): what the "add to a selection" menus need on
+    every grid and photo page, where the size and the covers of each selection would be wasted."""
+    return [
+        {"id": r["id"], "name": r["name"]}
+        for r in conn.execute("SELECT id, name FROM selections ORDER BY created_at DESC, id DESC")
+    ]
+
+
 def member_ids(conn: sqlite3.Connection, selection_id: int) -> list[int]:
     return [
         r[0] for r in conn.execute(
@@ -107,7 +116,10 @@ def member_ids(conn: sqlite3.Connection, selection_id: int) -> list[int]:
 def members(conn: sqlite3.Connection, selection_id: int) -> list[sqlite3.Row]:
     """The photos in order. Only the columns the page and the CSV need (no `exif_json`)."""
     return conn.execute(
-        "SELECT i.id, i.path, i.exif_datetime_original, i.exif_camera_model, si.position, "
+        "SELECT i.id, i.path, i.exif_datetime_original, i.exif_camera_model, "
+        # a photo that left the catalog leaves a gap in the stored numbers: the place shown (page,
+        # CSV, names of the copies) is the rank in the order, always 1..n
+        "ROW_NUMBER() OVER (ORDER BY si.position) AS position, "
         "(SELECT GROUP_CONCAT(name, '; ') FROM (SELECT t.name AS name FROM tags t "
         " JOIN image_tags it ON it.tag_id = t.id WHERE it.image_id = i.id ORDER BY t.name)) AS tag_list "
         "FROM selection_images si JOIN images i ON i.id = si.image_id "
@@ -123,11 +135,8 @@ def memberships(conn: sqlite3.Connection, image_id: int) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-def add(conn: sqlite3.Connection, selection_id: int, image_ids: list[int]) -> tuple[int, int]:
-    """Append photos, in the order given, to the end. Returns (added, already there). An id that is
-    not in the catalog is ignored; one already in the selection keeps its place."""
-    if get(conn, selection_id) is None:
-        raise SelectionError("not_found")
+def _append(conn: sqlite3.Connection, selection_id: int, image_ids: list[int]) -> tuple[int, int]:
+    """The work of `add`, inside a transaction the caller holds (and that already has the write lock)."""
     wanted = list(dict.fromkeys(image_ids))
     present = set(member_ids(conn, selection_id))
     last = conn.execute(
@@ -135,20 +144,56 @@ def add(conn: sqlite3.Connection, selection_id: int, image_ids: list[int]) -> tu
     ).fetchone()[0]
     added = already = 0
     now = _now()
-    with conn:  # one transaction: all or none
-        for image_id in wanted:
-            if image_id in present:
-                already += 1
-                continue
-            if conn.execute("SELECT 1 FROM images WHERE id = ?", (image_id,)).fetchone() is None:
-                continue
-            last += 1
-            conn.execute(
-                "INSERT INTO selection_images (selection_id, image_id, position, added_at) VALUES (?, ?, ?, ?)",
-                (selection_id, image_id, last, now),
-            )
-            added += 1
+    for image_id in wanted:
+        if image_id in present:
+            already += 1
+            continue
+        if conn.execute("SELECT 1 FROM images WHERE id = ?", (image_id,)).fetchone() is None:
+            continue
+        last += 1
+        conn.execute(
+            "INSERT INTO selection_images (selection_id, image_id, position, added_at) VALUES (?, ?, ?, ?)",
+            (selection_id, image_id, last, now),
+        )
+        added += 1
     return added, already
+
+
+def add(conn: sqlite3.Connection, selection_id: int, image_ids: list[int]) -> tuple[int, int]:
+    """Append photos, in the order given, to the end. Returns (added, already there). An id that is
+    not in the catalog is ignored; one already in the selection keeps its place. One transaction that
+    takes the write lock *before* reading who is in, so two requests at once (a double click, two tabs)
+    queue instead of both computing the same places."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if get(conn, selection_id) is None:
+            raise SelectionError("not_found")
+        result = _append(conn, selection_id, image_ids)
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
+    return result
+
+
+def create_with(conn: sqlite3.Connection, name: str, image_ids: list[int], note: str = "") -> tuple[int, int, int]:
+    """A new selection holding these photos, made in one go: if anything fails (the name is taken, the
+    disk is locked) no empty selection is left behind. Returns (id, added, already)."""
+    name = clean_name(name)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        try:
+            cur = conn.execute(
+                "INSERT INTO selections (name, note, created_at) VALUES (?, ?, ?)", (name, note.strip(), _now())
+            )
+        except sqlite3.IntegrityError:
+            raise SelectionError("name_taken") from None
+        added, already = _append(conn, cur.lastrowid, image_ids)
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
+    return cur.lastrowid, added, already
 
 
 def _renumber(conn: sqlite3.Connection, selection_id: int) -> None:
@@ -234,12 +279,17 @@ def copy_files(conn: sqlite3.Connection, selection_id: int, dest: str | Path) ->
         try:
             with open(source, "rb") as src, open(target, "xb") as dst:  # "x": never overwrite
                 shutil.copyfileobj(src, dst, 1024 * 1024)
-            shutil.copystat(source, target)
-            report.copied.append(target)
         except FileExistsError:
             report.existing.append(target)  # appeared between the check and the open
+            continue
         except OSError as exc:
             target.unlink(missing_ok=True)
             report.failed.append((source, str(exc)))
             logger.warning("could not copy %s to %s: %s", source, target, exc)
+            continue
+        report.copied.append(target)  # the data is there: from here on it counts as copied
+        try:
+            shutil.copystat(source, target)
+        except OSError as exc:  # a share or an exFAT disk may refuse the date or the mode: the copy is good
+            logger.warning("copied %s but could not keep its date and mode: %s", target, exc)
     return report

@@ -188,11 +188,19 @@ def _csv_safe(value):
     return value
 
 
-def _safe_next(target: str | None) -> str:
-    """Only allow same-site relative redirects (no scheme/host, no '//evil.com' or '/\\evil.com')."""
-    if target and target.startswith("/") and not target.startswith("//") and "\\" not in target:
+def _safe_next(target: str | None, fallback: str | None = None) -> str:
+    """Only allow same-site relative redirects (no scheme/host, no '//evil.com' or '/\\evil.com').
+    A control character is refused too: `urlparse` and browsers drop a tab or a line break, so
+    '/<TAB>/evil.com' would turn into '//evil.com' after the check."""
+    if (
+        target
+        and target.startswith("/")
+        and not target.startswith("//")
+        and "\\" not in target
+        and not any(ord(c) < 0x20 or ord(c) == 0x7F for c in target)
+    ):
         return target
-    return url_for("index")
+    return fallback if fallback is not None else url_for("index")
 
 
 def _open_with_system(path: Path, reveal: bool) -> None:
@@ -569,7 +577,7 @@ def create_app(db_path: Path) -> Flask:
             tree=date_tree(conn, filters),
             filtered=any(v for k, v in filters.items() if k not in NOT_FILTERS),
             back_qs=request.query_string.decode(),
-            all_selections=selections.list_all(conn, covers=0),
+            all_selections=selections.names(conn),
             **_filter_options(conn),
         )
 
@@ -1015,7 +1023,7 @@ def create_app(db_path: Path) -> Flask:
             back_qs=back_for(place),
             back_url=url_for("selection_page", sid=in_selection["id"]) if in_selection is not None else None,
             in_selections=selections.memberships(conn, image_id),
-            all_selections=selections.list_all(conn, covers=0),
+            all_selections=selections.names(conn),
             selection_context=in_selection,
             files_allowed=config.FILES_ALLOW_CHANGES,
             can_rewrite=filemods.can_rewrite(Path(row["path"])),
@@ -1031,12 +1039,6 @@ def create_app(db_path: Path) -> Flask:
             "error", i18n.translate(lang, f"coll.err.{code}"), status=status,
             action=i18n.translate(lang, f"coll.err.{code}.action"), detail=err.detail,
         )
-
-    def _safe_return(target: str, fallback: str) -> str:
-        """Where to go back to after a POST: a path on this server, never another site."""
-        if target.startswith("/") and not target.startswith("//") and not re.search(r"[\\\r\n]", target):
-            return target
-        return fallback
 
     def _with_params(url: str, **params) -> str:
         parts = urlparse(url)
@@ -1114,16 +1116,17 @@ def create_app(db_path: Path) -> Flask:
             return _selection_error(selections.SelectionError("empty_selection"))
         target = request.form.get("selection", "new")
         try:
+            ids = [r["id"] for r in rows]
             if target in ("", "new"):
-                sid = selections.create(conn, request.form.get("new_name", ""))
+                sid, added, already = selections.create_with(conn, request.form.get("new_name", ""), ids)
             elif re.fullmatch(r"[0-9]{1,18}", target):
                 sid = int(target)
+                added, already = selections.add(conn, sid, ids)
             else:
                 raise selections.SelectionError("bad_request")
-            added, already = selections.add(conn, sid, [r["id"] for r in rows])
         except selections.SelectionError as err:
             return _selection_error(err, 404 if err.code == "not_found" else 400)
-        go = _safe_return(request.form.get("return", ""), url_for("selection_page", sid=sid))
+        go = _safe_next(request.form.get("return", ""), url_for("selection_page", sid=sid))
         return redirect(_with_params(go, sel_added=added, sel_already=already, sel_id=sid), 303)
 
     @app.route("/selections/<int:sid>/remove", methods=["POST"])

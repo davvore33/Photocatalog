@@ -268,3 +268,95 @@ def test_copy_of_a_selection_that_does_not_exist(conn, tmp_path):
     with pytest.raises(SelectionError) as err:
         selections.copy_files(conn, 5, tmp_path / "out")
     assert err.value.code == "not_found"
+
+
+# ---- code review of PR #14 ---------------------------------------------------------------------------
+
+
+def test_places_have_no_gaps_when_a_photo_leaves_the_catalog_and_the_copies_are_named_by_them(conn, photos, tmp_path):
+    sid = selections.create(conn, "Edit")
+    selections.add(conn, sid, photos)
+    conn.execute("DELETE FROM images WHERE id = ?", (photos[1],))  # the cascade leaves a hole in the stored numbers
+    conn.execute("UPDATE selection_images SET position = 150 WHERE image_id = ?", (photos[4],))
+    conn.commit()
+    rows = selections.members(conn, sid)
+    assert [r["position"] for r in rows] == [1, 2, 3, 4]
+    assert [r["id"] for r in rows] == [photos[0], photos[2], photos[3], photos[4]]
+    selections.copy_files(conn, sid, tmp_path / "out")
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["01_IMG_1.jpg", "02_IMG_1.jpg", "03_DSC_9.arw", "04_x.png"]
+
+
+def test_two_adds_at_the_same_time_do_not_collide(tmp_path, photos, conn):
+    import threading
+
+    sid = selections.create(conn, "Edit")
+    errors, results = [], []
+
+    def work():
+        mine = db.connect(tmp_path / "catalog.db")
+        try:
+            results.append(selections.add(mine, sid, photos))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+        finally:
+            mine.close()
+
+    threads = [threading.Thread(target=work) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    assert sorted(results)[-1] == (5, 0) and sum(r[0] for r in results) == 5  # each photo went in once
+    assert selections.member_ids(conn, sid) == photos or sorted(selections.member_ids(conn, sid)) == sorted(photos)
+    assert [r["position"] for r in selections.members(conn, sid)] == [1, 2, 3, 4, 5]
+
+
+def test_a_new_selection_and_its_photos_are_made_together(conn, photos):
+    sid, added, already = selections.create_with(conn, " Nuova ", photos[:3])
+    assert (added, already) == (3, 0) and selections.member_ids(conn, sid) == photos[:3]
+    assert selections.get(conn, sid)["name"] == "Nuova"
+
+
+def test_a_name_in_use_leaves_nothing_behind(conn, photos):
+    selections.create(conn, "Edit")
+    with pytest.raises(SelectionError) as err:
+        selections.create_with(conn, "edit", photos)
+    assert err.value.code == "name_taken" and len(selections.list_all(conn)) == 1
+
+
+def test_a_failure_while_adding_does_not_leave_an_empty_selection(conn, photos, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("disk is locked")
+
+    monkeypatch.setattr(selections, "_append", boom)
+    with pytest.raises(RuntimeError):
+        selections.create_with(conn, "Edit", photos)
+    assert selections.list_all(conn) == [] and not conn.in_transaction
+    monkeypatch.undo()
+    assert selections.create_with(conn, "Edit", photos)[1] == 5  # the name is free again
+
+
+def test_add_to_a_selection_that_does_not_exist_releases_the_lock(conn, photos):
+    with pytest.raises(SelectionError):
+        selections.add(conn, 999, photos)
+    assert not conn.in_transaction
+
+
+def test_a_copy_whose_date_cannot_be_kept_is_still_a_good_copy(conn, photos, tmp_path, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise PermissionError("not permitted")
+
+    monkeypatch.setattr(shutil, "copystat", refuse)
+    sid = selections.create(conn, "Edit")
+    selections.add(conn, sid, photos[:2])
+    report = selections.copy_files(conn, sid, tmp_path / "share")
+    assert len(report.copied) == 2 and not report.failed
+    assert sorted(p.name for p in (tmp_path / "share").iterdir()) == ["01_IMG_1.jpg", "02_IMG_2.jpg"]
+    assert (tmp_path / "share" / "01_IMG_1.jpg").read_bytes() == b"a/IMG_1.jpg" * 100
+
+
+def test_names_is_a_light_list_for_the_menus(conn):
+    first = selections.create(conn, "Prima")
+    second = selections.create(conn, "Seconda")
+    assert selections.names(conn) == [{"id": second, "name": "Seconda"}, {"id": first, "name": "Prima"}]

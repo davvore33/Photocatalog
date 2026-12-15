@@ -170,13 +170,17 @@ def test_adding_with_a_bad_target_says_what_is_wrong(cat, data, status, message)
     assert resp.status_code == status and message in text(resp)
 
 
-@pytest.mark.parametrize("target", ["https://evil.example/x", "//evil.example/x", "/ok\\\\evil", "javascript:alert(1)", ""])
+@pytest.mark.parametrize("target", [
+    "https://evil.example/x", "//evil.example/x", "/ok\\\\evil", "javascript:alert(1)", "",
+    "/\t/evil.example/x", "/\n/evil.example/x", "/\r\n/evil.example", "/\x00/evil.example", "/\x7f/evil.example",
+])
 def test_the_page_to_return_to_is_always_on_this_server(cat, target):
     client, ids, _ = cat
     resp = client.post("/selections/add", data={"ids": str(ids[0]), "selection": "new", "new_name": "N" + str(abs(hash(target))),
                                                 "return": target})
     location = resp.headers["Location"]
     assert location.startswith("/selections/") and "evil" not in location
+    assert not urlparse(location).netloc
 
 
 def test_the_grid_offers_the_selections_in_its_bar(cat):
@@ -342,3 +346,29 @@ def test_the_pages_are_in_english_too(cat):
     assert "A selection (an \"edit\")" in text(client.get("/selections"))
     assert "Copy the files to a folder" in text(client.get(f"/selections/{sid}"))
     assert "Delete the selection" in text(client.get(f"/selections/{sid}/delete"))
+
+
+def test_one_validator_serves_every_redirect():
+    assert viewer._safe_next("/?page=2", "/x") == "/?page=2"
+    for bad in ("/\t/evil.com", "//evil.com", "/\\evil.com", "http://evil.com", None, ""):
+        assert viewer._safe_next(bad, "/x") == "/x"
+
+
+def test_the_menus_do_not_load_the_covers_of_every_selection(cat, monkeypatch):
+    client, ids, _ = cat
+    _make(client, "Edit")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("list_all runs a query per selection: the menus need only names")
+
+    monkeypatch.setattr(selections, "list_all", forbidden)
+    assert "Edit" in text(client.get("/"))
+    assert "Edit" in _detail(client, ids[0])
+
+
+def test_a_new_selection_that_cannot_be_made_leaves_no_empty_one(cat):
+    client, ids, tmp = cat
+    _make(client, "Edit")
+    resp = client.post("/selections/add", data={"ids": str(ids[0]), "selection": "new", "new_name": "EDIT"})
+    assert resp.status_code == 400 and "Esiste già una selezione" in text(resp)
+    assert [s["name"] for s in selections.list_all(db.connect(tmp / "catalog.db"))] == ["Edit"]
