@@ -372,3 +372,62 @@ def test_a_new_selection_that_cannot_be_made_leaves_no_empty_one(cat):
     resp = client.post("/selections/add", data={"ids": str(ids[0]), "selection": "new", "new_name": "EDIT"})
     assert resp.status_code == 400 and "Esiste già una selezione" in text(resp)
     assert [s["name"] for s in selections.list_all(db.connect(tmp / "catalog.db"))] == ["Edit"]
+
+
+# ---- taking a photo out keeps the place ------------------------------------------------------------------------
+
+
+def test_taking_a_photo_out_answers_json_for_the_script_and_changes_nothing_else(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, ids, count=4)
+    resp = client.post(f"/selections/{sid}/remove", data={"ids": str(ids[1])}, headers={"Accept": "application/json"})
+    assert resp.status_code == 200 and resp.get_json() == {"removed": 1, "remaining": 3}
+    assert _members(tmp, sid) == [ids[0], ids[2], ids[3]]
+    again = client.post(f"/selections/{sid}/remove", data={"ids": str(ids[1])}, headers={"Accept": "application/json"})
+    assert again.get_json() == {"removed": 0, "remaining": 3}  # a second click on the same photo is harmless
+
+
+@pytest.mark.parametrize("gone,anchor", [
+    (1, 2),   # a photo in the middle: the page reopens on the one that took its place
+    (0, 1),   # the first: the next one
+    (3, 2),   # the last: the one before it
+])
+def test_without_the_script_the_page_reopens_where_the_photo_was(cat, gone, anchor):
+    client, ids, _ = cat
+    sid = _filled(client, ids, count=4)
+    resp = client.post(f"/selections/{sid}/remove", data={"ids": str(ids[gone])})
+    assert resp.status_code == 303
+    assert resp.headers["Location"] == f"/selections/{sid}#photo-{ids[anchor]}"
+    assert f'id="photo-{ids[anchor]}"' in text(client.get(f"/selections/{sid}"))  # and the anchor is on the page
+
+
+def test_taking_out_the_only_photo_reopens_the_empty_page(cat):
+    client, ids, _ = cat
+    sid = _filled(client, ids, count=1)
+    resp = client.post(f"/selections/{sid}/remove", data={"ids": str(ids[0])})
+    assert resp.headers["Location"] == f"/selections/{sid}"  # nothing to land on
+
+
+def test_taking_out_several_lands_after_the_first_of_them(cat):
+    client, ids, _ = cat
+    sid = _filled(client, ids, count=5)
+    resp = client.post(f"/selections/{sid}/remove", data={"ids": f"{ids[1]},{ids[2]}"})
+    assert resp.headers["Location"].endswith(f"#photo-{ids[3]}")
+
+
+def test_the_page_carries_what_the_script_needs(cat):
+    client, ids, _ = cat
+    sid = _filled(client, ids, count=3)
+    html = text(client.get(f"/selections/{sid}"))
+    assert 'id="selection-grid"' in html and html.count("data-take-out") == 3
+    assert 'data-count-one="1 foto"' in html and 'data-count-many="{n} foto"' in html
+    assert 'data-copy-button="Copia {n} file"' in html and 'id="selection-count" aria-live="polite"' in html
+    assert "selection_page.js" in html
+    js = text(client.get("/static/selection_page.js"))
+    assert "application/json" in js and "form.submit()" in js  # the fallback is the normal form
+    client.set_cookie("lang", "en")
+    html = text(client.get(f"/selections/{sid}"))
+    assert 'data-count-many="{n} photos"' in html and 'data-copy-button="Copy {n} files"' in html
+    # an empty selection has no script to load
+    empty = _make(client, "Vuota")
+    assert "selection_page.js" not in text(client.get(f"/selections/{empty}"))

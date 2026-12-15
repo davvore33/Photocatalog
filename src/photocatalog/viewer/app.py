@@ -1133,8 +1133,21 @@ def create_app(db_path: Path) -> Flask:
     def selection_remove(sid: int):
         _selection_or_404(sid)
         ids = [int(n) for n in re.findall(r"\d+", request.form.get("ids", "")) if len(n) <= 18]
-        selections.remove(get_conn(), sid, ids)
-        return redirect(url_for("selection_page", sid=sid), 303)
+        conn = get_conn()
+        order = selections.member_ids(conn, sid)
+        gone = selections.remove(conn, sid, ids)
+        if request.accept_mimetypes.best == "application/json":  # the page takes the photo out on the spot
+            return jsonify({"removed": gone, "remaining": len(order) - gone})
+        # Without the script the page reloads: open it on the photo that took the place of the first
+        # one removed (or the one before it, at the end), not at the top, so the place is not lost.
+        left = [i for i in order if i not in set(ids)]
+        first = next((n for n, i in enumerate(order) if i in set(ids)), None)
+        keep = None
+        if first is not None and left:
+            after = [i for i in order[first:] if i not in set(ids)]
+            keep = after[0] if after else left[-1]
+        url = url_for("selection_page", sid=sid)
+        return redirect(f"{url}#photo-{keep}" if keep else url, 303)
 
     @app.route("/selections/<int:sid>/move", methods=["POST"])
     def selection_move(sid: int):
