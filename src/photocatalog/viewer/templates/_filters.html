@@ -10,6 +10,7 @@
   {% endfor %}
   {% if filters.nodate %}<input type="hidden" name="nodate" value="1">{% endif %}
   {% if filters.inferred %}<input type="hidden" name="inferred" value="1">{% endif %}
+  {% if filters.burst and filters.burst != '1' %}<input type="hidden" name="burst" value="{{ filters.burst }}">{% endif %}
   {% for tag in filters.tags %}<input type="hidden" name="tags" value="{{ tag }}">{% endfor %}
 
   <h2 class="panel-title">{{ t('a11y.filters') }}</h2>
@@ -51,6 +52,12 @@
         {% endfor %}
       </select>
     </label>
+    {% if not filters.burst or filters.burst == '1' %}
+    <label class="check-field">
+      <input type="checkbox" name="burst" value="1" {% if filters.burst == '1' %}checked{% endif %}>
+      <span>{{ t('index.burst_only') }}</span>
+    </label>
+    {% endif %}
   </details>
 
   <details class="fsec" open>

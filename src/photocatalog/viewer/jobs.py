@@ -5,7 +5,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import config, db, providers, scanner
+from .. import bursts, config, db, providers, scanner
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +85,7 @@ def start_scan(db_path: Path, folder: Path, model: str) -> bool:
             with db.open_db(db_path) as conn:
                 completed = scanner.scan_stage_a(conn, folder, summary, cancel_event=_cancel_event)
                 if completed:
+                    bursts.auto_refresh(conn)  # derived data from the catalog alone; a failure is logged, tagging goes on
                     with _lock:
                         # don't clobber "stopping" if a stop arrived right after stage A
                         if not _cancel_event.is_set():

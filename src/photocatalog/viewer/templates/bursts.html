@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}{{ t('bursts.title') }} - Photocatalog{% endblock %}
+{% block content %}
+<h1>{{ t('bursts.title') }}</h1>
+<p class="muted bursts-intro">{{ t('bursts.intro') }}</p>
+
+{% if not groups %}
+  <div class="empty-state">
+    <p class="empty-title">{{ t('bursts.empty_title') }}</p>
+    <p>{{ t('bursts.empty') }}</p>
+  </div>
+{% else %}
+  <p class="bursts-bar">
+    <strong>{{ t('bursts.total', n=total) }}</strong>
+    <span class="bursts-sort">
+      {{ t('bursts.sort_by') }}
+      <a href="{{ url_for('bursts_page', sort='date') }}" {% if sort == 'date' %}aria-current="true"{% endif %}>{{ t('bursts.sort_date') }}</a>
+      <a href="{{ url_for('bursts_page', sort='size') }}" {% if sort == 'size' %}aria-current="true"{% endif %}>{{ t('bursts.sort_size') }}</a>
+    </span>
+  </p>
+
+  {% for g in groups %}
+    <section class="burst" aria-labelledby="burst-{{ g.id }}">
+      <h2 id="burst-{{ g.id }}">
+        {{ t('bursts.group_title', shots=g.shots | length) }}{% if g.files != g.shots | length %}<span class="muted"> · {{ t('bursts.group_files', files=g.files) }}</span>{% endif %}
+      </h2>
+      <p class="muted">{{ g.when }} · {{ g.camera }}</p>
+      <ul class="burst-shots">
+        {% for s in g.shots %}
+          <li>
+            <a href="{{ url_for('image_detail', image_id=s.id) }}" aria-label="{{ s.name }}">
+              <img loading="lazy" src="{{ url_for('thumb', image_id=s.id) }}" alt="">
+            </a>
+            <span class="shot-kinds">{{ s.kinds }}</span>
+            <span class="shot-meta">{{ [s.shutter, s.aperture, s.iso] | select | join(' · ') }}</span>
+            {% if s.slow %}<span class="hint-slow">{{ t('bursts.slow') }}</span>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+      <p><a href="{{ url_for('index', burst=g.id) }}">{{ t('bursts.open_in_grid') }}</a></p>
+    </section>
+  {% endfor %}
+
+  {% if total_pages > 1 %}
+  <nav class="pagination" aria-label="{{ t('a11y.pages') }}">
+    {% if page > 1 %}<a href="{{ url_for('bursts_page', page=page-1, sort=sort) }}">{{ t('index.prev') }}</a>{% endif %}
+    <span>{{ t('index.page_of', page=page, total=total_pages) }}</span>
+    {% if page < total_pages %}<a href="{{ url_for('bursts_page', page=page+1, sort=sort) }}">{{ t('index.next') }}</a>{% endif %}
+  </nav>
+  {% endif %}
+{% endif %}
+{% endblock %}

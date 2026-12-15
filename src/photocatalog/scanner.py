@@ -161,7 +161,8 @@ def _insert_duplicate(
     now = _now()
     fields = {key: original[key] for key in original.keys() if key != "id"}
     fields.update(
-        path=path_str, file_size=size, mtime=mtime, added_at=now, updated_at=now
+        path=path_str, file_size=size, mtime=mtime, added_at=now, updated_at=now,
+        burst_id=None,  # derived: the copy is placed by the next detection, not by its original
     )
     new_id = db.insert_image(conn, fields)
     db.set_tags(conn, new_id, db.get_tags_for_image(conn, original["id"]))
@@ -357,6 +358,7 @@ def scan_stage_a(
                 # (the new one may even carry a real date); `dates infer` can make it afresh.
                 "date_inferred": None,
                 "date_source": None,
+                "burst_id": None,  # its time may have changed: detection groups it again
             }
             db.update_image(conn, existing["id"], fields)
             _drop_thumbnail_if_unused(conn, existing["file_hash"])
