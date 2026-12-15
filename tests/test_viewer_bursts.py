@@ -1,6 +1,9 @@
 """The bursts in the viewer: the page of groups and the grid filter."""
 
 import json
+import re
+from html import unescape
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 
@@ -101,7 +104,11 @@ def test_the_panel_offers_the_filter_and_keeps_a_burst_number(client):
 def test_not_in_a_burst_keeps_the_photos_that_are_in_none(client):
     html = text(client.get("/?burst=none"))
     assert cards(html) == 1 and "_DSC0900.JPG" in html
-    assert "Foto non in burst" in html and 'href="/?burst=none' not in html.split("active-tag")[1].split("</span>")[0]
+    assert "Foto non in burst" in html
+    # the pill's own link empties the filter: read its address, whatever the order of the parameters
+    pill = html.split("Foto non in burst")[1].split("</span>")[0]
+    href = unescape(re.search(r'href="([^"]*)"', pill).group(1))
+    assert "burst" not in parse_qs(urlparse(href).query) and urlparse(href).path == "/"
 
 
 def test_in_a_burst_and_not_in_a_burst_split_the_catalog_in_two(client):
@@ -128,6 +135,12 @@ def test_the_negative_filter_is_not_lost_by_the_other_pages(client):
     assert "burst=none" not in pill  # the link on the pill empties the filter
 
 
+def _flash(resp):
+    """The result the page is told about after an add (sel_added, sel_already), read from the address."""
+    q = parse_qs(urlparse(resp.headers["Location"]).query)
+    return {k: q[k][0] for k in ("sel_added", "sel_already")}
+
+
 def test_the_rest_can_be_added_to_the_selection_that_holds_the_bursts(cat):
     """The point of the filter: bursts first, then everything that is not a burst, into the same edit."""
     from photocatalog import selections
@@ -140,10 +153,11 @@ def test_the_rest_can_be_added_to_the_selection_that_holds_the_bursts(cat):
     with app.test_client() as c:
         resp = c.post("/selections/add", data={"scope": "all", "filter_qs": "burst=none&sort=date-asc",
                                                "selection": str(sid), "return": "/"})
-        assert resp.status_code == 303 and "sel_added=1" in resp.headers["Location"]
+        assert resp.status_code == 303
+        assert _flash(resp) == {"sel_added": "1", "sel_already": "0"}  # exactly the one photo that is in no burst
         again = c.post("/selections/add", data={"scope": "all", "filter_qs": "burst=none",
                                                 "selection": str(sid), "return": "/"})
-        assert "sel_added=0" in again.headers["Location"] and "sel_already=1" in again.headers["Location"]
+        assert _flash(again) == {"sel_added": "0", "sel_already": "1"}
     conn = db.connect(db_path)
     try:
         assert selections.member_ids(conn, sid) == [ids["raw"], ids["next"], ids["b1"], ids["alone"]]
