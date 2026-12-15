@@ -109,6 +109,21 @@ CREATE TABLE IF NOT EXISTS selection_images (
 );
 CREATE INDEX IF NOT EXISTS idx_selection_images_position ON selection_images(selection_id, position);
 CREATE INDEX IF NOT EXISTS idx_selection_images_image ON selection_images(image_id);
+
+-- what was done to a selection (add / remove / move), with the order before and after: to undo and redo it
+CREATE TABLE IF NOT EXISTS selection_history (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    selection_id INTEGER NOT NULL REFERENCES selections(id) ON DELETE CASCADE,
+    created_at   TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    n            INTEGER NOT NULL,
+    detail       TEXT NOT NULL DEFAULT '',
+    image_id     INTEGER,
+    before_ids   TEXT NOT NULL,
+    after_ids    TEXT NOT NULL,
+    undone       INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_selection_history ON selection_history(selection_id, id);
 """
 
 
@@ -187,6 +202,28 @@ def _m5_selections(conn: sqlite3.Connection) -> None:
             conn.execute(statement)
 
 
+_HISTORY_SQL = """CREATE TABLE IF NOT EXISTS selection_history (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    selection_id INTEGER NOT NULL REFERENCES selections(id) ON DELETE CASCADE,
+    created_at   TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    n            INTEGER NOT NULL,
+    detail       TEXT NOT NULL DEFAULT '',
+    image_id     INTEGER,
+    before_ids   TEXT NOT NULL,
+    after_ids    TEXT NOT NULL,
+    undone       INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_selection_history ON selection_history(selection_id, id);
+"""
+
+
+def _m6_selection_history(conn: sqlite3.Connection) -> None:
+    for statement in _HISTORY_SQL.split(";"):
+        if statement.strip():
+            conn.execute(statement)
+
+
 # Ordered, append-only: entry N takes a catalog from version N-1 to N (PRAGMA user_version). Never
 # edit or reorder a shipped step; add a new one, and keep SCHEMA describing the newest shape.
 # Each step must be safe on a catalog that already has its change (older versions did not stamp).
@@ -196,6 +233,7 @@ MIGRATIONS = [
     _m3_removed_paths,
     _m4_burst_id,
     _m5_selections,
+    _m6_selection_history,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 

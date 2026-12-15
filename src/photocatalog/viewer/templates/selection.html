@@ -10,6 +10,35 @@
   <a class="button" href="{{ url_for('selection_delete', sid=sel.id) }}">{{ t('coll.delete') }}</a>
 </div>
 
+<p class="sr-only" id="history-status" role="status" data-undid="{{ t('coll.undid', what='{what}') }}" data-redid="{{ t('coll.redid', what='{what}') }}"></p>
+<div id="selection-history">
+  <div class="history-bar" role="group" aria-label="{{ t('coll.history_heading') }}">
+    <form method="post" action="{{ url_for('selection_undo', sid=sel.id) }}" data-history="undo">
+      <input type="hidden" name="expect" value="{{ undo.id if undo else '' }}">
+      <button type="submit" aria-keyshortcuts="Control+Z Meta+Z" {% if not undo %}disabled{% endif %}><span aria-hidden="true">&#8630;</span> {{ t('coll.undo') }}</button>
+      {% if undo %}<span class="muted">{{ undo_label }}</span>{% endif %}
+    </form>
+    <form method="post" action="{{ url_for('selection_redo', sid=sel.id) }}" data-history="redo">
+      <input type="hidden" name="expect" value="{{ redo.id if redo else '' }}">
+      <button type="submit" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z" {% if not redo %}disabled{% endif %}><span aria-hidden="true">&#8631;</span> {{ t('coll.redo') }}</button>
+      {% if redo %}<span class="muted">{{ redo_label }}</span>{% endif %}
+    </form>
+  </div>
+  <details class="fsec">
+    <summary>{{ t('coll.history_heading') }} ({{ history | length }})</summary>
+    <p class="muted">{{ t('coll.history_help') }}</p>
+    {% if history %}
+      <ol class="history-list">
+        {% for h in history %}
+          <li{% if h.undone %} class="undone"{% endif %}>{{ h.label }} <span class="muted">· {{ h.created_at[:16] | replace('T', ' ') }}{% if h.undone %} · {{ t('coll.hist_undone') }}{% endif %}</span></li>
+        {% endfor %}
+      </ol>
+    {% else %}
+      <p class="muted">{{ t('coll.history_empty') }}</p>
+    {% endif %}
+  </details>
+</div>
+
 <details class="fsec">
   <summary>{{ t('coll.details') }}</summary>
   <form method="post" action="{{ url_for('selection_update', sid=sel.id) }}" class="manage-form">

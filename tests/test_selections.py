@@ -163,13 +163,30 @@ def test_a_catalog_made_before_selections_gets_the_tables(tmp_path):
     path = tmp_path / "old.db"
     c = db.connect(path)
     _photo(c, "/p/a.jpg")
-    c.executescript("DROP TABLE selection_images; DROP TABLE selections; PRAGMA user_version = 4;")
+    c.executescript("DROP TABLE selection_history; DROP TABLE selection_images; DROP TABLE selections; PRAGMA user_version = 4;")
     c.close()
     c = db.connect(path)
-    assert db.schema_version(c) == db.SCHEMA_VERSION == 5
+    assert db.schema_version(c) == db.SCHEMA_VERSION == 6
     sid = selections.create(c, "Nuova")
     assert selections.add(c, sid, [1]) == (1, 0)
-    assert any("pre-schema-5" in p.name for p in tmp_path.iterdir())  # a copy was made before the step (INV-3)
+    assert any("pre-schema-6" in p.name for p in tmp_path.iterdir())  # a copy was made before the step (INV-3)
+    c.close()
+
+
+def test_a_catalog_with_selections_but_no_history_gets_the_history_table(tmp_path):
+    path = tmp_path / "v5.db"
+    c = db.connect(path)
+    pid = _photo(c, "/p/a.jpg")
+    sid = selections.create(c, "Edit")
+    selections.add(c, sid, [pid])
+    c.executescript("DROP TABLE selection_history; PRAGMA user_version = 5;")
+    c.close()
+    c = db.connect(path)
+    assert db.schema_version(c) == 6 and selections.member_ids(c, sid) == [pid]  # the list is untouched
+    assert selections.history(c, sid) == []  # the past before the table is not known
+    selections.remove(c, sid, [pid])
+    assert selections.undo(c, sid)["kind"] == "remove" and selections.member_ids(c, sid) == [pid]
+    assert any("pre-schema-6" in p.name for p in tmp_path.iterdir())
     c.close()
 
 
@@ -360,3 +377,159 @@ def test_names_is_a_light_list_for_the_menus(conn):
     first = selections.create(conn, "Prima")
     second = selections.create(conn, "Seconda")
     assert selections.names(conn) == [{"id": second, "name": "Seconda"}, {"id": first, "name": "Prima"}]
+
+
+# ---- undo and redo ---------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def edit(conn, photos):
+    """A selection of the first three photos."""
+    sid = selections.create(conn, "Edit")
+    selections.add(conn, sid, photos[:3])
+    return sid
+
+
+def test_every_change_to_the_list_is_a_step_with_what_it_was(conn, photos, edit):
+    selections.add(conn, edit, photos[3:5])
+    selections.move(conn, edit, photos[0], +1)
+    selections.remove(conn, edit, [photos[2]])
+    steps = selections.history(conn, edit)
+    assert [(s["kind"], s["n"]) for s in steps] == [("remove", 1), ("move", 1), ("add", 2), ("add", 3)]
+    assert steps[0]["detail"] == "IMG_1.jpg" and steps[1]["detail"] == "IMG_1.jpg"  # one photo: its file name
+    assert steps[2]["detail"] == "" and not any(s["undone"] for s in steps)
+    assert steps[2]["image_id"] == photos[3]  # the first photo added, to show afterwards
+
+
+def test_a_change_that_changes_nothing_is_not_a_step(conn, photos, edit):
+    before = len(selections.history(conn, edit))
+    assert selections.add(conn, edit, photos[:3]) == (0, 3)  # all already in
+    assert selections.remove(conn, edit, [photos[4]]) == 0  # not in
+    assert selections.move(conn, edit, photos[0], -1) is False  # first: cannot go earlier
+    assert len(selections.history(conn, edit)) == before
+
+
+def test_undo_takes_the_last_step_back_and_redo_does_it_again(conn, photos, edit):
+    selections.add(conn, edit, photos[3:5])
+    assert selections.member_ids(conn, edit) == photos[:5]
+    step = selections.undo(conn, edit)
+    assert step["kind"] == "add" and step["undone"] and selections.member_ids(conn, edit) == photos[:3]
+    assert step["focus"] is None  # the photos it took out are not there to show
+    again = selections.redo(conn, edit)
+    assert again["kind"] == "add" and selections.member_ids(conn, edit) == photos[:5]
+    assert again["focus"] == photos[3] and not again["undone"]
+
+
+def test_undoing_a_removal_puts_the_photo_back_in_its_place(conn, photos, edit):
+    selections.remove(conn, edit, [photos[1]])
+    assert selections.member_ids(conn, edit) == [photos[0], photos[2]]
+    step = selections.undo(conn, edit)
+    assert selections.member_ids(conn, edit) == photos[:3] and step["focus"] == photos[1]
+    assert [r["position"] for r in selections.members(conn, edit)] == [1, 2, 3]
+
+
+def test_undoing_a_move_and_the_steps_before_it_one_by_one(conn, photos, edit):
+    selections.move(conn, edit, photos[2], -1)
+    selections.remove(conn, edit, [photos[0]])
+    assert selections.member_ids(conn, edit) == [photos[2], photos[1]]
+    assert selections.undo(conn, edit)["kind"] == "remove"
+    assert selections.member_ids(conn, edit) == [photos[0], photos[2], photos[1]]
+    assert selections.undo(conn, edit)["kind"] == "move"
+    assert selections.member_ids(conn, edit) == photos[:3]
+    assert selections.undo(conn, edit)["kind"] == "add"  # the first add, that made the list: the list is empty
+    assert selections.member_ids(conn, edit) == []
+    with pytest.raises(SelectionError) as err:
+        selections.undo(conn, edit)
+    assert err.value.code == "nothing_to_undo"
+    for kind in ("add", "move", "remove"):  # and back up, oldest first
+        assert selections.redo(conn, edit)["kind"] == kind
+    assert selections.member_ids(conn, edit) == [photos[2], photos[1]]
+    with pytest.raises(SelectionError) as err:
+        selections.redo(conn, edit)
+    assert err.value.code == "nothing_to_redo"
+
+
+def test_a_new_change_after_an_undo_ends_the_redo(conn, photos, edit):
+    selections.add(conn, edit, [photos[3]])
+    selections.undo(conn, edit)
+    assert selections.next_redo(conn, edit)["kind"] == "add"
+    selections.remove(conn, edit, [photos[0]])  # a different change: the undone add can no longer come back
+    assert selections.next_redo(conn, edit) is None
+    assert [s["kind"] for s in selections.history(conn, edit)] == ["remove", "add"]  # the undone step is forgotten
+
+
+def test_the_steps_the_person_saw_are_checked_before_undoing(conn, photos, edit):
+    selections.add(conn, edit, [photos[3]])
+    seen = selections.next_undo(conn, edit)["id"]
+    selections.remove(conn, edit, [photos[0]])  # done in another tab since
+    with pytest.raises(SelectionError) as err:
+        selections.undo(conn, edit, expect=seen)
+    assert err.value.code == "history_changed"
+    assert selections.member_ids(conn, edit) == [photos[1], photos[2], photos[3]]  # nothing was done
+    selections.undo(conn, edit, expect=selections.next_undo(conn, edit)["id"])  # the right one works
+    assert selections.member_ids(conn, edit) == photos[:4]
+
+
+def test_only_the_last_steps_are_kept(conn, photos, edit, monkeypatch):
+    from photocatalog import config
+
+    monkeypatch.setattr(config, "SELECTION_HISTORY_KEPT", 3)
+    for _ in range(3):
+        selections.move(conn, edit, photos[0], +1)
+        selections.move(conn, edit, photos[0], -1)
+    assert len(selections.history(conn, edit)) == 3
+    for _ in range(3):
+        selections.undo(conn, edit)
+    with pytest.raises(SelectionError):
+        selections.undo(conn, edit)  # the older ones are gone
+
+
+def test_a_photo_that_left_the_catalog_is_not_put_back(conn, photos, edit):
+    selections.remove(conn, edit, [photos[1]])
+    conn.execute("DELETE FROM images WHERE id = ?", (photos[1],))
+    conn.commit()
+    step = selections.undo(conn, edit)
+    assert selections.member_ids(conn, edit) == [photos[0], photos[2]] and step["focus"] is None
+    assert [r["position"] for r in selections.members(conn, edit)] == [1, 2]
+
+
+def test_undo_keeps_the_day_the_other_photos_were_added(conn, photos, edit):
+    conn.execute("UPDATE selection_images SET added_at = '2020-01-01' WHERE selection_id = ?", (edit,))
+    conn.commit()
+    selections.remove(conn, edit, [photos[1]])
+    selections.undo(conn, edit)
+    days = dict(conn.execute("SELECT image_id, added_at FROM selection_images WHERE selection_id = ?", (edit,)).fetchall())
+    assert days[photos[0]] == days[photos[2]] == "2020-01-01" and days[photos[1]] != "2020-01-01"
+
+
+def test_a_big_selection_can_be_undone(conn, tmp_path):
+    ids = [_photo(conn, tmp_path / f"big{i}.jpg") for i in range(1200)]
+    sid = selections.create(conn, "Big")
+    selections.add(conn, sid, ids)
+    selections.remove(conn, sid, ids[:600])
+    selections.undo(conn, sid)
+    assert selections.member_ids(conn, sid) == ids
+    selections.undo(conn, sid)
+    assert selections.member_ids(conn, sid) == []
+
+
+def test_the_history_goes_with_the_selection_and_stays_per_selection(conn, photos, edit):
+    other = selections.create(conn, "Other")
+    selections.add(conn, other, [photos[4]])
+    assert len(selections.history(conn, other)) == 1 and selections.next_undo(conn, edit)["n"] == 3
+    selections.delete(conn, edit)
+    assert conn.execute("SELECT COUNT(*) FROM selection_history WHERE selection_id = ?", (edit,)).fetchone()[0] == 0
+    assert len(selections.history(conn, other)) == 1
+
+
+def test_a_new_selection_made_with_photos_can_be_undone_to_empty(conn, photos):
+    sid, added, _ = selections.create_with(conn, "Nuova", photos[:2])
+    assert selections.undo(conn, sid)["kind"] == "add" and selections.member_ids(conn, sid) == []
+    assert selections.get(conn, sid) is not None  # the selection itself stays: only its photos went
+
+
+def test_undo_of_a_selection_that_does_not_exist(conn):
+    for walk in (selections.undo, selections.redo):
+        with pytest.raises(SelectionError) as err:
+            walk(conn, 999)
+        assert err.value.code == "not_found" and not conn.in_transaction

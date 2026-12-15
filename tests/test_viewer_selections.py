@@ -432,3 +432,129 @@ def test_the_page_carries_what_the_script_needs(cat):
     # an empty selection has no script to load
     empty = _make(client, "Vuota")
     assert "selection_page.js" not in text(client.get(f"/selections/{empty}"))
+
+
+# ---- undo, redo and the history ------------------------------------------------------------------------------
+
+
+def _json(client, url, data=None):
+    return client.post(url, data=data or {}, headers={"Accept": "application/json"})
+
+
+def test_undo_and_redo_through_the_script_answer_json_and_change_the_list(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, ids, count=4)
+    client.post(f"/selections/{sid}/remove", data={"ids": str(ids[1])})
+    resp = _json(client, f"/selections/{sid}/undo")
+    body = resp.get_json()
+    assert resp.status_code == 200 and body["ok"] and body["which"] == "undo"
+    assert body["label"] == "Tolta IMG_1.jpg" and body["focus"] == ids[1]
+    assert _members(tmp, sid) == ids[:4]
+    again = _json(client, f"/selections/{sid}/redo").get_json()
+    assert again["label"] == "Tolta IMG_1.jpg" and again["focus"] is None  # a removal: nothing to show afterwards
+    assert _members(tmp, sid) == [ids[0], ids[2], ids[3]]
+
+
+def test_without_the_script_undo_reopens_the_page_on_the_photo_put_back(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, ids, count=4)
+    client.post(f"/selections/{sid}/remove", data={"ids": str(ids[2])})
+    resp = client.post(f"/selections/{sid}/undo")
+    assert resp.status_code == 303 and resp.headers["Location"] == f"/selections/{sid}#photo-{ids[2]}"
+    assert _members(tmp, sid) == ids[:4]
+
+
+def test_nothing_to_undo_or_redo_is_said_in_words_and_changes_nothing(cat):
+    client, ids, tmp = cat
+    sid = _make(client, "Vuota")
+    for which, message in (("undo", "niente da annullare"), ("redo", "niente da ripristinare")):
+        resp = client.post(f"/selections/{sid}/{which}")
+        assert resp.status_code == 400 and message in text(resp)
+        assert _json(client, f"/selections/{sid}/{which}").status_code == 409
+    assert client.post("/selections/999/undo").status_code == 404
+
+
+def test_an_undo_for_a_step_that_is_no_longer_the_latest_is_refused(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, ids, count=3)
+    seen = selections.next_undo(db.connect(tmp / "catalog.db"), sid)["id"]
+    client.post(f"/selections/{sid}/remove", data={"ids": str(ids[0])})  # done in another tab
+    resp = client.post(f"/selections/{sid}/undo", data={"expect": str(seen)})
+    assert resp.status_code == 400 and "cambiata nel frattempo" in text(resp)
+    assert _json(client, f"/selections/{sid}/undo", {"expect": str(seen)}).get_json() == {"error": "history_changed"}
+    assert _members(tmp, sid) == [ids[1], ids[2]]  # nothing was undone
+
+
+def test_the_page_has_the_buttons_with_what_they_would_do_and_the_history(cat):
+    client, ids, _ = cat
+    sid = _make(client, "Edit")
+    empty = text(client.get(f"/selections/{sid}"))
+    bar = empty.split('data-history="undo"')[1]
+    assert "disabled" in bar.split("</form>")[0] and "Nessuna azione ancora" in empty and "Storico (0)" in empty
+    client.post("/selections/add", data={"ids": f"{ids[0]},{ids[1]}", "selection": str(sid)})
+    client.post(f"/selections/{sid}/move", data={"image": ids[0], "dir": "down"})
+    client.post(f"/selections/{sid}/remove", data={"ids": str(ids[1])})
+    client.post(f"/selections/{sid}/undo")
+    page = text(client.get(f"/selections/{sid}"))
+    assert "Storico (3)" in page
+    undo = page.split('data-history="undo"')[1].split("</form>")[0]
+    redo = page.split('data-history="redo"')[1].split("</form>")[0]
+    assert "Spostata IMG_0.jpg" in undo and "disabled" not in undo  # the next undo takes back the move
+    assert "Tolta IMG_1.jpg" in redo and "disabled" not in redo
+    history = page.split('class="history-list"')[1].split("</ol>")[0]
+    assert history.count("<li") == 3 and history.count("annullata") == 1
+    assert '<li class="undone">Tolta IMG_1.jpg' in history  # the undone one, newest first
+    assert history.index("Tolta") < history.index("Spostata") < history.index("Aggiunte 2 foto")
+
+
+def test_the_add_notice_offers_undo_while_that_step_is_the_latest(cat):
+    client, ids, tmp = cat
+    sid = _make(client, "Edit")
+    resp = client.post("/selections/add", data={"ids": f"{ids[0]},{ids[1]}", "selection": str(sid), "return": "/?tags=beach&page=1"})
+    q = dict(parse_qsl(urlparse(resp.headers["Location"]).query))
+    assert q["sel_action"] == str(selections.next_undo(db.connect(tmp / "catalog.db"), sid)["id"])
+    html = text(client.get(resp.headers["Location"]))
+    form = html.split(f'action="/selections/{sid}/undo"')[1].split("</form>")[0]
+    assert f'name="expect" value="{q["sel_action"]}"' in form and 'name="return" value="/?tags=beach&page=1"' in form
+    assert "sel_" not in form  # the page to come back to is the grid as it was, without the notice's parameters
+    # something else is done: the notice no longer offers to undo what is not the latest step
+    client.post(f"/selections/{sid}/remove", data={"ids": str(ids[0])})
+    assert f'action="/selections/{sid}/undo"' not in text(client.get(resp.headers["Location"]))
+    # adding nothing new offers nothing to undo
+    again = client.post("/selections/add", data={"ids": str(ids[1]), "selection": str(sid), "return": "/"})
+    assert "sel_action" not in again.headers["Location"]
+
+
+def test_undo_from_the_notice_goes_back_to_the_grid_and_says_so(cat):
+    client, ids, tmp = cat
+    sid = _make(client, "Edit")
+    resp = client.post("/selections/add", data={"ids": f"{ids[0]},{ids[1]}", "selection": str(sid), "return": "/?page=1"})
+    action = dict(parse_qsl(urlparse(resp.headers["Location"]).query))["sel_action"]
+    done = client.post(f"/selections/{sid}/undo", data={"expect": action, "return": "/?page=1"})
+    assert done.status_code == 303 and done.headers["Location"] == f"/?page=1&sel_undone={sid}"
+    assert _members(tmp, sid) == []
+    assert "Annullata l'ultima aggiunta a «Edit»" in text(client.get(done.headers["Location"]))
+    evil = client.post(f"/selections/{sid}/redo", data={"return": "//evil.example/x"})
+    assert evil.headers["Location"].startswith("/selections/") and "evil" not in evil.headers["Location"]
+
+
+def test_the_history_is_in_english_too(cat):
+    client, ids, _ = cat
+    sid = _filled(client, ids, count=2)
+    client.post(f"/selections/{sid}/remove", data={"ids": str(ids[0])})
+    client.set_cookie("lang", "en")
+    page = text(client.get(f"/selections/{sid}"))
+    assert "Took out IMG_0.jpg" in page and "History (2)" in page and "Added 2 photos" in page
+    assert _json(client, f"/selections/{sid}/undo").get_json()["label"] == "Took out IMG_0.jpg"
+    assert _json(client, f"/selections/{sid}/redo").get_json()["label"] == "Took out IMG_0.jpg"
+    refused = client.post(f"/selections/{sid}/redo")  # nothing left to redo
+    assert refused.status_code == 400 and "There is nothing to redo." in text(refused)
+
+
+def test_the_script_has_what_it_needs_for_undo(cat):
+    client, ids, _ = cat
+    sid = _filled(client, ids, count=2)
+    js = text(client.get("/static/selection_page.js"))
+    assert "form[data-history]" in js and "metaKey" in js and "syncFromServer" in js and "just-changed" in js
+    page = text(client.get(f"/selections/{sid}"))
+    assert 'id="history-status"' in page and 'data-undid="Annullato: {what}"' in page and 'id="selection-history"' in page
