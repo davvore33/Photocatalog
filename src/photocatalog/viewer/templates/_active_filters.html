@@ -29,7 +29,7 @@
       </span>
     {% endif %}
     {% if filters.burst %}
-      {% set burst_label = t('index.burst_pill') if filters.burst == '1' else t('index.burst_group_pill', id=filters.burst) %}
+      {% set burst_label = t('index.burst_pill') if filters.burst == '1' else (t('index.burst_none_pill') if filters.burst == 'none' else t('index.burst_group_pill', id=filters.burst)) %}
       <span class="active-tag">
         {{ burst_label }}
         <a href="{{ url_for(endpoint, **dict(filters, burst='', **extra)) }}" aria-label="{{ t('index.remove_filter', name=burst_label) }}"><span aria-hidden="true">&times;</span></a>

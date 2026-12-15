@@ -10,7 +10,7 @@
   {% endfor %}
   {% if filters.nodate %}<input type="hidden" name="nodate" value="1">{% endif %}
   {% if filters.inferred %}<input type="hidden" name="inferred" value="1">{% endif %}
-  {% if filters.burst and filters.burst != '1' %}<input type="hidden" name="burst" value="{{ filters.burst }}">{% endif %}
+  {% if filters.burst and filters.burst not in ('1', 'none') %}<input type="hidden" name="burst" value="{{ filters.burst }}">{% endif %}
   {% for tag in filters.tags %}<input type="hidden" name="tags" value="{{ tag }}">{% endfor %}
 
   <h2 class="panel-title">{{ t('a11y.filters') }}</h2>
@@ -83,10 +83,14 @@
         {% endif %}
       </select>
     </label>
-    {% if not filters.burst or filters.burst == '1' %}
-    <label class="check-field">
-      <input type="checkbox" name="burst" value="1" {% if filters.burst == '1' %}checked{% endif %}>
-      <span>{{ t('index.burst_only') }}</span>
+    {% if not filters.burst or filters.burst in ('1', 'none') %}
+    <label class="field">
+      <span class="field-label">{{ t('index.burst_label') }}</span>
+      <select name="burst">
+        <option value="">{{ t('index.burst_any') }}</option>
+        <option value="1" {% if filters.burst == '1' %}selected{% endif %}>{{ t('index.burst_only') }}</option>
+        <option value="none" {% if filters.burst == 'none' %}selected{% endif %}>{{ t('index.burst_none') }}</option>
+      </select>
     </label>
     {% endif %}
   </details>

@@ -86,11 +86,69 @@ def test_the_burst_pill_can_be_taken_off(client):
 
 def test_the_panel_offers_the_filter_and_keeps_a_burst_number(client):
     plain = text(client.get("/"))
-    assert 'name="burst" value="1"' in plain and "Solo foto in burst" in plain
-    one = text(client.get("/?burst=1"))
-    assert 'name="burst" value="1" checked' in one
+    menu = plain.split('<select name="burst">')[1].split("</select>")[0]
+    assert "Tutte le foto" in menu and "Solo foto in burst" in menu and "Solo foto non in burst" in menu
+    assert "selected" not in menu  # no filter: the first option stands
+    assert 'value="1" selected' in text(client.get("/?burst=1")).split('<select name="burst">')[1]
+    assert 'value="none" selected' in text(client.get("/?burst=none")).split('<select name="burst">')[1]
     group = text(client.get("/?burst=7"))
-    assert '<input type="hidden" name="burst" value="7">' in group and 'type="checkbox" name="burst"' not in group
+    assert '<input type="hidden" name="burst" value="7">' in group and '<select name="burst">' not in group
+
+
+# ---- the negative filter: photos that are in no burst ------------------------------------------------
+
+
+def test_not_in_a_burst_keeps_the_photos_that_are_in_none(client):
+    html = text(client.get("/?burst=none"))
+    assert cards(html) == 1 and "_DSC0900.JPG" in html
+    assert "Foto non in burst" in html and 'href="/?burst=none' not in html.split("active-tag")[1].split("</span>")[0]
+
+
+def test_in_a_burst_and_not_in_a_burst_split_the_catalog_in_two(client):
+    total = cards(text(client.get("/")))
+    assert cards(text(client.get("/?burst=1"))) + cards(text(client.get("/?burst=none"))) == total
+
+
+def test_the_negative_filter_combines_with_the_positive_ones(client):
+    assert cards(text(client.get("/?burst=none&format=jpg"))) == 1
+    assert cards(text(client.get("/?burst=none&format=arw"))) == 0  # the only ARW is in a burst
+    assert cards(text(client.get("/?burst=none&from=2026-03-03&to=2026-03-03"))) == 1
+    assert cards(text(client.get("/?burst=none&from=2026-03-01&to=2026-03-02"))) == 0
+    assert cards(text(client.get("/?burst=1&format=arw"))) == 1
+    assert cards(text(client.get("/?burst=none&tags=beach"))) == 1
+
+
+def test_the_negative_filter_is_not_lost_by_the_other_pages(client):
+    assert "burst=none" in text(client.get("/?burst=none"))  # carried into the grid's own links
+    assert client.get("/folders?burst=none").status_code == 200
+    assert client.get("/api/day-counts?burst=none").status_code == 200
+    rows = text(client.get("/export.csv?burst=none")).strip().splitlines()
+    assert len(rows) == 1 + 1
+    pill = text(client.get("/?burst=none")).split("Foto non in burst")[1].split("</span>")[0]
+    assert "burst=none" not in pill  # the link on the pill empties the filter
+
+
+def test_the_rest_can_be_added_to_the_selection_that_holds_the_bursts(cat):
+    """The point of the filter: bursts first, then everything that is not a burst, into the same edit."""
+    from photocatalog import selections
+
+    app, ids, db_path = cat
+    conn = db.connect(db_path)
+    sid = selections.create(conn, "Edit")
+    selections.add(conn, sid, [ids["raw"], ids["next"], ids["b1"]])  # a few bursts, some already taken out
+    conn.close()
+    with app.test_client() as c:
+        resp = c.post("/selections/add", data={"scope": "all", "filter_qs": "burst=none&sort=date-asc",
+                                               "selection": str(sid), "return": "/"})
+        assert resp.status_code == 303 and "sel_added=1" in resp.headers["Location"]
+        again = c.post("/selections/add", data={"scope": "all", "filter_qs": "burst=none",
+                                                "selection": str(sid), "return": "/"})
+        assert "sel_added=0" in again.headers["Location"] and "sel_already=1" in again.headers["Location"]
+    conn = db.connect(db_path)
+    try:
+        assert selections.member_ids(conn, sid) == [ids["raw"], ids["next"], ids["b1"], ids["alone"]]
+    finally:
+        conn.close()
 
 
 def test_the_csv_export_follows_the_burst_filter(client):
