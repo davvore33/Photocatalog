@@ -115,8 +115,20 @@
     {% set flash = selection_flash() %}
     {% if flash %}
       <div class="notice notice-info" role="status">
+        {% if flash.kind == 'undone' %}
+        <p class="notice-what">{{ t('coll.undone_msg', name=flash.name) }}
+          <a href="{{ url_for('selection_page', sid=flash.id) }}">{{ t('coll.open') }}</a></p>
+        {% else %}
         <p class="notice-what">{{ t('coll.added_all', n=flash.added, name=flash.name) if flash.already == 0 else (t('coll.added_none', name=flash.name) if flash.added == 0 else t('coll.added_some', n=flash.added, m=flash.already, name=flash.name)) }}
           <a href="{{ url_for('selection_page', sid=flash.id) }}">{{ t('coll.open') }}</a></p>
+        {% if flash.action %}
+        <form class="inline-form" method="post" action="{{ url_for('selection_undo', sid=flash.id) }}">
+          <input type="hidden" name="expect" value="{{ flash.action }}">
+          <input type="hidden" name="return" value="{{ flash.return_to }}">
+          <button type="submit">{{ t('coll.undo') }}</button>
+        </form>
+        {% endif %}
+        {% endif %}
       </div>
     {% endif %}
     {% block content %}{% endblock %}

@@ -7,12 +7,15 @@ tags and is never recomputed. Nothing here touches a photo's file, except `copy_
 
 from __future__ import annotations
 
+import json
 import logging
 import shutil
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+
+from . import config
 
 logger = logging.getLogger(__name__)
 
@@ -168,7 +171,9 @@ def add(conn: sqlite3.Connection, selection_id: int, image_ids: list[int]) -> tu
     try:
         if get(conn, selection_id) is None:
             raise SelectionError("not_found")
+        before = member_ids(conn, selection_id)
         result = _append(conn, selection_id, image_ids)
+        _record_add(conn, selection_id, before, result[0])
     except BaseException:
         conn.rollback()
         raise
@@ -189,6 +194,7 @@ def create_with(conn: sqlite3.Connection, name: str, image_ids: list[int], note:
         except sqlite3.IntegrityError:
             raise SelectionError("name_taken") from None
         added, already = _append(conn, cur.lastrowid, image_ids)
+        _record_add(conn, cur.lastrowid, [], added)
     except BaseException:
         conn.rollback()
         raise
@@ -207,33 +213,180 @@ def _renumber(conn: sqlite3.Connection, selection_id: int) -> None:
 
 def remove(conn: sqlite3.Connection, selection_id: int, image_ids: list[int]) -> int:
     """Take photos out of the selection (they stay in the catalog). Returns how many were in it."""
-    removed = 0
-    with conn:
-        for image_id in dict.fromkeys(image_ids):
-            removed += conn.execute(
-                "DELETE FROM selection_images WHERE selection_id = ? AND image_id = ?", (selection_id, image_id)
-            ).rowcount
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        before = member_ids(conn, selection_id)
+        members = set(before)  # once: a long list of ids must not rebuild it for each one
+        gone = [i for i in dict.fromkeys(image_ids) if i in members]
+        for image_id in gone:
+            conn.execute("DELETE FROM selection_images WHERE selection_id = ? AND image_id = ?", (selection_id, image_id))
         _renumber(conn, selection_id)
-    return removed
+        if gone:
+            _record(
+                conn, selection_id, "remove", before, member_ids(conn, selection_id), len(gone),
+                detail=_file_name(conn, gone[0]) if len(gone) == 1 else "", image_id=gone[0],
+            )
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
+    return len(gone)
 
 
 def move(conn: sqlite3.Connection, selection_id: int, image_id: int, delta: int) -> bool:
-    """Move a photo one place earlier (delta -1) or later (+1). False at the ends or if it is not in."""
-    order = member_ids(conn, selection_id)
-    if image_id not in order:
-        return False
-    index = order.index(image_id)
-    target = index + (-1 if delta < 0 else 1)
-    if not 0 <= target < len(order):
-        return False
-    order[index], order[target] = order[target], order[index]
-    with conn:
+    """Move a photo one place earlier (delta -1) or later (+1). False at the ends or if it is not in.
+    The order is read after the write lock is taken, so what is written and recorded is the order that
+    really was there, not one another request had already changed."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        order = member_ids(conn, selection_id)
+        index = order.index(image_id) if image_id in order else -1
+        target = index + (-1 if delta < 0 else 1)
+        if index < 0 or not 0 <= target < len(order):
+            conn.rollback()
+            return False
+        before = list(order)
+        order[index], order[target] = order[target], order[index]
         for position, member in enumerate(order, start=1):
             conn.execute(
                 "UPDATE selection_images SET position = ? WHERE selection_id = ? AND image_id = ?",
                 (position, selection_id, member),
             )
+        _record(conn, selection_id, "move", before, order, 1, detail=_file_name(conn, image_id), image_id=image_id)
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
     return True
+
+
+# ---- undo and redo ---------------------------------------------------------------------------------------------
+#
+# Every change to the *list* (photos added, taken out, moved) is written down with the order before and
+# after it, inside the same transaction as the change. Undo puts the order before back and marks the
+# step undone; redo puts the order after back. A new change drops the steps that were undone (they can no
+# longer be redone), and only the last `config.SELECTION_HISTORY_KEPT` steps are kept. Renaming a selection
+# and deleting it are not steps (a deletion asks first). A photo that left the catalog in the meantime is
+# simply not put back.
+
+
+def _file_name(conn: sqlite3.Connection, image_id: int) -> str:
+    row = conn.execute("SELECT path FROM images WHERE id = ?", (image_id,)).fetchone()
+    return Path(row[0]).name if row else ""
+
+
+def _record(conn, selection_id, kind, before, after, n, detail="", image_id=None) -> None:
+    """Write one step down (inside the caller's transaction) and forget the ones that were undone."""
+    conn.execute("DELETE FROM selection_history WHERE selection_id = ? AND undone = 1", (selection_id,))
+    conn.execute(
+        "INSERT INTO selection_history (selection_id, created_at, kind, n, detail, image_id, before_ids, after_ids) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (selection_id, _now(), kind, n, detail, image_id, json.dumps(before), json.dumps(after)),
+    )
+    kept = max(1, int(config.SELECTION_HISTORY_KEPT))
+    conn.execute(
+        "DELETE FROM selection_history WHERE selection_id = ? AND id NOT IN "
+        "(SELECT id FROM selection_history WHERE selection_id = ? ORDER BY id DESC LIMIT ?)",
+        (selection_id, selection_id, kept),
+    )
+
+
+def _record_add(conn: sqlite3.Connection, selection_id: int, before: list[int], added: int) -> None:
+    if not added:
+        return  # nothing changed: nothing to undo
+    after = member_ids(conn, selection_id)
+    _record(conn, selection_id, "add", before, after, added, image_id=after[len(before)])
+
+
+def _restore(conn: sqlite3.Connection, selection_id: int, ids: list[int]) -> list[int]:
+    """Make the selection exactly this list, in this order (photos no longer in the catalog dropped).
+    Photos that stay keep the day they were added. Returns the list as it is now."""
+    kept_days = dict(conn.execute(
+        "SELECT image_id, added_at FROM selection_images WHERE selection_id = ?", (selection_id,)
+    ).fetchall())
+    existing: set[int] = set()
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        existing.update(
+            r[0] for r in conn.execute(f"SELECT id FROM images WHERE id IN ({','.join('?' * len(chunk))})", chunk)
+        )
+    final = [i for i in ids if i in existing]
+    now = _now()
+    conn.execute("DELETE FROM selection_images WHERE selection_id = ?", (selection_id,))
+    conn.executemany(
+        "INSERT INTO selection_images (selection_id, image_id, position, added_at) VALUES (?, ?, ?, ?)",
+        [(selection_id, image_id, position, kept_days.get(image_id, now)) for position, image_id in enumerate(final, 1)],
+    )
+    return final
+
+
+def _step(row: sqlite3.Row | None) -> dict | None:
+    if row is None:
+        return None
+    return {"id": row["id"], "kind": row["kind"], "n": row["n"], "detail": row["detail"],
+            "image_id": row["image_id"], "created_at": row["created_at"], "undone": bool(row["undone"])}
+
+
+_STEP_COLUMNS = "id, kind, n, detail, image_id, created_at, undone"
+
+
+def next_undo(conn: sqlite3.Connection, selection_id: int) -> dict | None:
+    """The step an undo would take back (the latest one not undone), or None."""
+    return _step(conn.execute(
+        f"SELECT {_STEP_COLUMNS} FROM selection_history WHERE selection_id = ? AND undone = 0 ORDER BY id DESC LIMIT 1",
+        (selection_id,),
+    ).fetchone())
+
+
+def next_redo(conn: sqlite3.Connection, selection_id: int) -> dict | None:
+    """The step a redo would do again (the oldest undone one), or None."""
+    return _step(conn.execute(
+        f"SELECT {_STEP_COLUMNS} FROM selection_history WHERE selection_id = ? AND undone = 1 ORDER BY id ASC LIMIT 1",
+        (selection_id,),
+    ).fetchone())
+
+
+def history(conn: sqlite3.Connection, selection_id: int) -> list[dict]:
+    """The steps kept, newest first, with the ones undone marked (no order lists: they can be long)."""
+    return [_step(r) for r in conn.execute(
+        f"SELECT {_STEP_COLUMNS} FROM selection_history WHERE selection_id = ? ORDER BY id DESC", (selection_id,)
+    )]
+
+
+def _walk(conn: sqlite3.Connection, selection_id: int, undo: bool, expect: int | None) -> dict:
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if get(conn, selection_id) is None:
+            raise SelectionError("not_found")
+        row = conn.execute(
+            "SELECT * FROM selection_history WHERE selection_id = ? AND undone = ? ORDER BY id " + ("DESC" if undo else "ASC") + " LIMIT 1",
+            (selection_id, 0 if undo else 1),
+        ).fetchone()
+        if row is None:
+            raise SelectionError("nothing_to_undo" if undo else "nothing_to_redo")
+        if expect is not None and row["id"] != expect:
+            raise SelectionError("history_changed")  # something else was done since the person saw the page
+        now = _restore(conn, selection_id, json.loads(row["before_ids" if undo else "after_ids"]))
+        conn.execute("UPDATE selection_history SET undone = ? WHERE id = ?", (1 if undo else 0, row["id"]))
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
+    step = _step(row)
+    step["undone"] = undo
+    step["focus"] = row["image_id"] if row["image_id"] in set(now) else None  # a photo to show, if it is in
+    return step
+
+
+def undo(conn: sqlite3.Connection, selection_id: int, expect: int | None = None) -> dict:
+    """Take back the latest step. `expect` is the id of the step the person saw as the latest: if it is
+    not any more, nothing is done (`history_changed`)."""
+    return _walk(conn, selection_id, True, expect)
+
+
+def redo(conn: sqlite3.Connection, selection_id: int, expect: int | None = None) -> dict:
+    """Do the latest undone step again."""
+    return _walk(conn, selection_id, False, expect)
 
 
 @dataclass

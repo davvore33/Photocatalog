@@ -123,6 +123,9 @@ def pages(tmp_path, monkeypatch):
     db.set_tags(conn, here, ["beach"])
     chosen = selections.create(conn, "Mostra 2026", "per la galleria")
     selections.add(conn, chosen, [ok, here])
+    selections.remove(conn, chosen, [here])
+    selections.undo(conn, chosen)  # a step undone: the history shows it, and Redo is on
+    add_step = selections.next_undo(conn, chosen)["id"]
     selections.create(conn, "Vuota")
     conn.close()
 
@@ -160,6 +163,8 @@ def pages(tmp_path, monkeypatch):
         "selection-error": ("/selections/new", {"name": ""}, 400),
         "selection-add-error": ("/selections/add", {"ids": ""}, 400),
         "detail-in-selection": f"/image/{ok}?back=selection%3D{chosen}",
+        "grid-added-notice": f"/?sel_added=2&sel_already=0&sel_id={chosen}&sel_action={add_step}",
+        "grid-undone-notice": f"/?sel_undone={chosen}",
     }
 
     def fetch(name: str, lang: str) -> str:
@@ -182,7 +187,8 @@ def pages(tmp_path, monkeypatch):
 NAMES = ["grid", "grid-filtered", "grid-no-results", "folders", "folder-open", "detail", "detail-error",
          "scan", "scan-notfound", "scan-remote", "remove", "remove-file-missing", "edit", "edit-review",
          "edit-error", "file-error", "selections", "selection", "selection-empty", "selection-delete",
-         "selection-copied", "selection-error", "selection-add-error", "detail-in-selection", "grid-not-burst"]
+         "selection-copied", "selection-error", "selection-add-error", "detail-in-selection", "grid-not-burst",
+         "grid-added-notice", "grid-undone-notice"]
 
 
 @pytest.mark.parametrize("lang", ["it", "en"])

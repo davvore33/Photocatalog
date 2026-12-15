@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse
 
@@ -41,6 +42,7 @@ BURSTS_PER_PAGE = 10
 SELECTION_ERROR_CODES = (
     "name_empty", "name_long", "name_taken", "not_found", "dest_relative", "dest_not_folder",
     "dest_parent_missing", "dest_failed", "empty_selection", "bad_request",
+    "nothing_to_undo", "nothing_to_redo", "history_changed",
 )
 
 ORIENTATIONS = ("landscape", "portrait", "square")
@@ -1053,6 +1055,10 @@ def create_app(db_path: Path) -> Flask:
     def selection_flash():
         """The line "Added 3 photos to «X»" a page shows after photos were added (sel_added, sel_id)."""
         def flash():
+            undone = request.args.get("sel_undone", "")
+            if undone.isdigit() and len(undone) <= 18:  # after "Undo" in the notice below
+                chosen = selections.get(get_conn(), int(undone))
+                return {"kind": "undone", "name": chosen["name"], "id": chosen["id"]} if chosen else None
             added = request.args.get("sel_added", "")
             ident = request.args.get("sel_id", "")
             if not (added.isdigit() and ident.isdigit()) or len(added) > 9 or len(ident) > 18:
@@ -1061,9 +1067,16 @@ def create_app(db_path: Path) -> Flask:
             if chosen is None:
                 return None
             already = request.args.get("sel_already", "")
+            # "Undo" is offered only while the step that added them is still the latest one
+            action = request.args.get("sel_action", "")
+            latest = selections.next_undo(get_conn(), chosen["id"])
+            can_undo = action.isdigit() and len(action) <= 18 and latest is not None and latest["id"] == int(action)
+            back = [(k, v) for k, v in request.args.items(multi=True) if not k.startswith("sel_")]
             return {
-                "added": int(added), "already": int(already) if already.isdigit() and len(already) <= 9 else 0,
+                "kind": "added", "added": int(added), "already": int(already) if already.isdigit() and len(already) <= 9 else 0,
                 "name": chosen["name"], "id": chosen["id"],
+                "action": int(action) if can_undo else None,
+                "return_to": request.path + ("?" + urlencode(back) if back else ""),
             }
         return {"selection_flash": flash}
 
@@ -1088,10 +1101,67 @@ def create_app(db_path: Path) -> Flask:
     @app.route("/selections/<int:sid>")
     def selection_page(sid: int):
         chosen = _selection_or_404(sid)
+        conn = get_conn()
+        steps = selections.history(conn, sid)
+        for step in steps:
+            step["label"] = _history_label(step)
+            step["when"] = _local_time(step["created_at"])
+        undo_step, redo_step = selections.next_undo(conn, sid), selections.next_redo(conn, sid)
         return render_template(
-            "selection.html", sel=chosen, rows=selections.members(get_conn(), sid),
-            local=request.remote_addr in _LOOPBACK_ADDRS,
+            "selection.html", sel=chosen, rows=selections.members(conn, sid),
+            local=request.remote_addr in _LOOPBACK_ADDRS, history=steps,
+            undo=undo_step, undo_label=_history_label(undo_step) if undo_step else "",
+            redo=redo_step, redo_label=_history_label(redo_step) if redo_step else "",
         )
+
+    def _local_time(stamp: str) -> str:
+        """A step's time as the person's own clock shows it (the viewer runs on their computer): stored in UTC."""
+        try:
+            return datetime.fromisoformat(stamp).astimezone().strftime("%Y-%m-%d %H:%M")
+        except ValueError:
+            return stamp[:16].replace("T", " ")
+
+    def _history_label(step: dict) -> str:
+        """What a step did, in the person's language ("Added 3 photos", "Took out IMG_0012.jpg")."""
+        lang, n, name = current_lang(), step["n"], step["detail"]
+        if step["kind"] == "add":
+            return i18n.translate(lang, "coll.hist.add_one") if n == 1 else i18n.translate(lang, "coll.hist.add", n=n)
+        if step["kind"] == "remove":
+            if name:
+                return i18n.translate(lang, "coll.hist.remove_one", name=name)
+            return i18n.translate(lang, "coll.hist.remove_one_unnamed") if n == 1 else i18n.translate(lang, "coll.hist.remove", n=n)
+        return i18n.translate(lang, "coll.hist.move", name=name) if name else i18n.translate(lang, "coll.hist.move_unnamed")
+
+    def _history_step(sid: int, which: str):
+        _selection_or_404(sid)
+        expect = request.form.get("expect", "")
+        expect_id = int(expect) if re.fullmatch(r"[0-9]{1,18}", expect) else None
+        wants_json = request.accept_mimetypes.best == "application/json"
+        try:
+            step = (selections.undo if which == "undo" else selections.redo)(get_conn(), sid, expect_id)
+        except selections.SelectionError as err:
+            if wants_json:  # the page shows the state the server has, and says why nothing was done
+                lang = current_lang()
+                code = err.code if err.code in SELECTION_ERROR_CODES else "bad_request"
+                message = f"{i18n.translate(lang, f'coll.err.{code}')} {i18n.translate(lang, f'coll.err.{code}.action')}"
+                return jsonify({"error": err.code, "message": message}), 409
+            return _selection_error(err, 404 if err.code == "not_found" else 400)
+        if wants_json:
+            return jsonify({"ok": True, "which": which, "label": _history_label(step), "focus": step["focus"]})
+        go = url_for("selection_page", sid=sid) + (f"#photo-{step['focus']}" if step["focus"] else "")
+        if request.form.get("return"):  # from the notice after "Add" on the grid or a photo's page
+            go = _safe_next(request.form["return"], go)
+            if which == "undo":
+                go = _with_params(go, sel_undone=sid)
+        return redirect(go, 303)
+
+    @app.route("/selections/<int:sid>/undo", methods=["POST"])
+    def selection_undo(sid: int):
+        return _history_step(sid, "undo")
+
+    @app.route("/selections/<int:sid>/redo", methods=["POST"])
+    def selection_redo(sid: int):
+        return _history_step(sid, "redo")
 
     @app.route("/selections/<int:sid>/update", methods=["POST"])
     def selection_update(sid: int):
@@ -1131,7 +1201,9 @@ def create_app(db_path: Path) -> Flask:
         except selections.SelectionError as err:
             return _selection_error(err, 404 if err.code == "not_found" else 400)
         go = _safe_next(request.form.get("return", ""), url_for("selection_page", sid=sid))
-        return redirect(_with_params(go, sel_added=added, sel_already=already, sel_id=sid), 303)
+        step = selections.next_undo(conn, sid) if added else None
+        extra = {"sel_action": step["id"]} if step else {}
+        return redirect(_with_params(go, sel_added=added, sel_already=already, sel_id=sid, **extra), 303)
 
     @app.route("/selections/<int:sid>/remove", methods=["POST"])
     def selection_remove(sid: int):
