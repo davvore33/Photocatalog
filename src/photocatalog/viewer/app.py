@@ -230,8 +230,10 @@ def _parse_filters(args) -> tuple[str, list, dict]:
     date_to = args.get("to", "").strip()
     nodate = args.get("nodate", "").strip() == "1"
     inferred = args.get("inferred", "").strip() == "1"
-    burst = args.get("burst", "").strip()  # "1": photos in any burst; a number: that burst only
-    if burst != "1" and not re.fullmatch(r"[0-9]{1,18}", burst):
+    # "1": photos in any burst; "none": the photos in no burst (the rest, so that "1" and "none" split
+    # the catalog in two); a number: that burst only
+    burst = args.get("burst", "").strip()
+    if burst not in ("1", "none") and not re.fullmatch(r"[0-9]{1,18}", burst):
         burst = ""
     sort = args.get("sort", "").strip()
     if sort not in SORT_OPTIONS or sort == DEFAULT_SORT:
@@ -294,6 +296,8 @@ def _parse_filters(args) -> tuple[str, list, dict]:
         clauses.append(_GUESSED)
     if burst == "1":
         clauses.append("images.burst_id IS NOT NULL")
+    elif burst == "none":
+        clauses.append("images.burst_id IS NULL")
     elif burst:
         clauses.append("images.burst_id = ?")
         params.append(int(burst))
