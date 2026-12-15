@@ -136,6 +136,7 @@ def pages(tmp_path, monkeypatch):
         "grid-filtered": "/?tags=beach&tags=sunset&camera=Canon+R6&nodate=1",
         "grid-no-results": "/?q=zzzz",
         "grid-burst": "/?burst=1",
+        "grid-not-burst": "/?burst=none&format=jpg",
         "grid-burst-group": "/?burst=5",
         "bursts": "/bursts",
         "folders": "/folders",
@@ -186,7 +187,8 @@ def pages(tmp_path, monkeypatch):
 NAMES = ["grid", "grid-filtered", "grid-no-results", "folders", "folder-open", "detail", "detail-error",
          "scan", "scan-notfound", "scan-remote", "remove", "remove-file-missing", "edit", "edit-review",
          "edit-error", "file-error", "selections", "selection", "selection-empty", "selection-delete",
-         "selection-copied", "selection-error", "selection-add-error", "detail-in-selection", "grid-added-notice", "grid-undone-notice"]
+         "selection-copied", "selection-error", "selection-add-error", "detail-in-selection", "grid-not-burst",
+         "grid-added-notice", "grid-undone-notice"]
 
 
 @pytest.mark.parametrize("lang", ["it", "en"])
