@@ -9,6 +9,9 @@
   const total = parseInt(bar.dataset.total, 10) || 0;
   const count = document.getElementById('selection-count');
   const remove = document.getElementById('selection-remove');
+  const addIds = document.getElementById('add-ids');
+  const addScope = document.getElementById('add-scope');
+  const addButton = document.getElementById('selection-add-button');
   const idsField = bar.querySelector('input[name="ids"]');
   const scopeField = bar.querySelector('input[name="scope"]');
   const boxes = () => [...grid.querySelectorAll('.card-check')];
@@ -28,6 +31,11 @@
     scopeField.value = allResults ? 'all' : '';
     count.textContent = label(picked.length);
     remove.disabled = !allResults && picked.length === 0;
+    if (addIds) {  // adding to a selection takes the same ticks, in the order of the grid
+      addIds.value = idsField.value;
+      addScope.value = scopeField.value;
+      addButton.disabled = remove.disabled;
+    }
   }
 
   function setAll(checked) {

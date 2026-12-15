@@ -13,6 +13,7 @@
     <a class="logo" href="{{ url_for('index') }}"><span aria-hidden="true">📷</span> Photocatalog</a>
     <nav class="site-nav" aria-label="{{ t('a11y.main_nav') }}">
       <a class="nav-link" href="{{ url_for('folders') }}" {% if request.endpoint == 'folders' %}aria-current="page"{% endif %}>{{ t('nav.folders') }}</a>
+      <a class="nav-link" href="{{ url_for('selections_page') }}" {% if request.endpoint in ('selections_page', 'selection_page') %}aria-current="page"{% endif %}>{{ t('coll.nav') }}</a>
       <a class="nav-link" href="{{ url_for('bursts_page') }}" {% if request.endpoint == 'bursts_page' %}aria-current="page"{% endif %}>{{ t('nav.bursts') }}</a>
       <a class="nav-link" href="{{ url_for('scan_page') }}" {% if request.endpoint == 'scan_page' %}aria-current="page"{% endif %}>{{ t('nav.scan') }}</a>
     </nav>
@@ -111,6 +112,13 @@
   <script src="{{ url_for('static', filename='activity.js') }}"></script>
 
   <main id="main" tabindex="-1">
+    {% set flash = selection_flash() %}
+    {% if flash %}
+      <div class="notice notice-info" role="status">
+        <p class="notice-what">{{ t('coll.added_all', n=flash.added, name=flash.name) if flash.already == 0 else (t('coll.added_none', name=flash.name) if flash.added == 0 else t('coll.added_some', n=flash.added, m=flash.already, name=flash.name)) }}
+          <a href="{{ url_for('selection_page', sid=flash.id) }}">{{ t('coll.open') }}</a></p>
+      </div>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
 </body>

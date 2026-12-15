@@ -4,7 +4,7 @@
 {% from "_notice.html" import notice with context %}
 
 <div class="detail-top">
-  <a class="back" href="{{ url_for('index') }}{{ '?' + back_qs if back_qs else '' }}">{{ t('detail.back') }}</a>
+  <a class="back" href="{{ back_url or (url_for('index') + ('?' + back_qs if back_qs else '')) }}">{{ t('coll.back_to_selection') if back_url else t('detail.back') }}</a>
   <nav class="photo-nav" aria-label="{{ t('detail.nav') }}">
     {% if nav.prev %}
       <a class="button" rel="prev" id="photo-prev" aria-keyshortcuts="ArrowLeft"
@@ -57,6 +57,29 @@
         <p class="muted">{% if image.tags_status == 'pending' %}{{ t('detail.pending') }}{% else %}{{ t('detail.no_tags') }}{% endif %}</p>
       {% endif %}
     {% endif %}
+
+    <h2>{{ t('coll.in_heading') }}</h2>
+    {% if in_selections %}
+      <p>{% for s in in_selections %}<a href="{{ url_for('selection_page', sid=s.id) }}">{{ s.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    {% else %}
+      <p class="muted">{{ t('coll.in_none') }}</p>
+    {% endif %}
+    <form method="post" action="{{ url_for('selection_add') }}" class="manage-form add-to-selection">
+      <input type="hidden" name="ids" value="{{ image.id }}">
+      <input type="hidden" name="return" value="{{ request.full_path.rstrip('?') }}">
+      <label class="field">
+        <span class="field-label">{{ t('coll.add_to') }}</span>
+        <select name="selection">
+          {% for s in all_selections %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}
+          <option value="new">{{ t('coll.add_new_option') }}</option>
+        </select>
+      </label>
+      <label class="field">
+        <span class="field-label">{{ t('coll.add_new_name') }}</span>
+        <input type="text" name="new_name" maxlength="80">
+      </label>
+      <button type="submit">{{ t('coll.add_button') }}</button>
+    </form>
 
     <h2>{{ t('files.manage_heading') }}</h2>
     {% if edited %}{{ notice('info', t('files.edited')) }}{% endif %}
