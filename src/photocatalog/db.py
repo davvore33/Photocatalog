@@ -93,10 +93,21 @@ CREATE TABLE IF NOT EXISTS removed_paths (
 """
 
 
-# Indexes on columns a migration adds: created after the migrations, since SCHEMA runs on a
-# catalog that may not have the column yet.
-LATE_INDEXES = """
+# The file name, lower case, whatever the separator (a Windows path has backslashes): what the
+# viewer sorts "by name" on. The viewer's ORDER BY must be this very expression to use the index.
+_SLASHED = "REPLACE(path, '\\', '/')"
+NAME_SORT_EXPR = f"LOWER(REPLACE({_SLASHED}, RTRIM({_SLASHED}, REPLACE({_SLASHED}, '/', '')), ''))"
+
+# Indexes: those on columns a migration adds are created after the migrations, since SCHEMA runs
+# on a catalog that may not have the column yet; the ones for the viewer's sort orders (see
+# viewer/app.py, SORT_OPTIONS) go here too, so that a catalog made before them gets them on the
+# next opening. Each is built once (~0.2 s on 50,000 photos) and costs a MB or two.
+LATE_INDEXES = f"""
 CREATE INDEX IF NOT EXISTS idx_images_burst ON images(burst_id);
+CREATE INDEX IF NOT EXISTS idx_images_sort_asc ON images((exif_datetime_original IS NULL), exif_datetime_original, added_at);
+CREATE INDEX IF NOT EXISTS idx_images_name ON images({NAME_SORT_EXPR}, path);
+CREATE INDEX IF NOT EXISTS idx_images_size ON images(file_size);
+CREATE INDEX IF NOT EXISTS idx_images_added ON images(added_at);
 """
 
 
@@ -170,7 +181,12 @@ def connect(db_path: Path) -> sqlite3.Connection:
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # created in the newest shape
         else:
             _migrate(conn)
-        conn.executescript(LATE_INDEXES)
+        try:
+            conn.executescript(LATE_INDEXES)
+        except sqlite3.OperationalError as exc:
+            # Read-only media, or another process holding the write lock (a long scan): the
+            # indexes only make sorting and the burst filter faster, so do not refuse to open.
+            logger.warning("could not create the catalog's indexes (%s); sorting is slower until it can", exc)
     except BaseException:
         conn.close()
         raise

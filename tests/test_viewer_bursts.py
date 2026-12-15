@@ -121,7 +121,7 @@ def test_the_page_lists_each_burst_with_its_shots_and_collapses_raw_plus_jpeg(cl
 
 def test_a_group_links_to_the_grid_where_its_shots_can_be_selected(client):
     html = text(client.get("/bursts"))
-    assert 'href="/?burst=7"' in html and 'href="/?burst=20"' in html
+    assert 'href="/?burst=7&amp;sort=date-asc"' in html and 'href="/?burst=20&amp;sort=date-asc"' in html  # oldest first, like the page
 
 
 def test_the_newest_bursts_come_first_and_the_largest_on_request(client):
