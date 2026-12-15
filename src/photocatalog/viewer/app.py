@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import logging
+import os
 import re
 import signal
 import sqlite3
@@ -38,6 +39,17 @@ BULK_CONFIRM_ABOVE = 50
 BURSTS_PER_PAGE = 10
 
 ORIENTATIONS = ("landscape", "portrait", "square")
+
+# The format filter works on the file's extension, which is what a person sees (a camera JPEG is
+# "MPO" or "JPEG" in `images.format`, Pillow's own name for it, and both are a .jpg here). A few
+# extensions are one format under two spellings and the filter treats them as one.
+FORMAT_ALIASES = {"jpeg": "jpg", "jpe": "jpg", "tiff": "tif", "heif": "heic"}
+FORMAT_SPELLINGS = {"jpg": ("jpg", "jpeg", "jpe"), "tif": ("tif", "tiff"), "heic": ("heic", "heif")}
+
+# The order of the grid. `id` last makes it total (photos taken in the same second and added in
+# the same scan tie on the other two) and is what the index idx_images_sort already ends with, so
+# no sort is needed. The detail page's previous/next (_neighbours) follow exactly this order.
+GRID_ORDER = "exif_datetime_original DESC, added_at DESC, id"
 
 EXPORT_COLUMNS = [
     "filename",
@@ -156,6 +168,8 @@ def _parse_filters(args) -> tuple[str, list, dict]:
     burst = args.get("burst", "").strip()  # "1": photos in any burst; a number: that burst only
     if burst != "1" and not re.fullmatch(r"[0-9]{1,18}", burst):
         burst = ""
+    fmt = args.get("format", "").strip().lower().lstrip(".")
+    fmt = FORMAT_ALIASES.get(fmt, fmt) if re.fullmatch(r"[a-z0-9]{1,8}", fmt) else ""
 
     clauses = ["1=1"]
     params: list = []
@@ -215,6 +229,11 @@ def _parse_filters(args) -> tuple[str, list, dict]:
     elif burst:
         clauses.append("images.burst_id = ?")
         params.append(int(burst))
+    if fmt:
+        spellings = FORMAT_SPELLINGS.get(fmt, (fmt,))
+        # LIKE is case-insensitive for ASCII, so .ARW and .arw match; fmt is letters and digits only.
+        clauses.append("(" + " OR ".join("images.path LIKE ?" for _ in spellings) + ")")
+        params.extend(f"%.{s}" for s in spellings)
 
     filters = {
         "tags": tags_selected,
@@ -229,13 +248,55 @@ def _parse_filters(args) -> tuple[str, list, dict]:
         "nodate": "1" if nodate else "",
         "inferred": "1" if inferred else "",
         "burst": burst,  # a string too, for url_for()
+        "format": fmt,
     }
     return " AND ".join(clauses), params, filters
 
 
+_FORMATS_CACHE: dict[str, tuple[tuple, list[str]]] = {}  # catalog file -> (stamp, formats)
+
+
+def _catalog_stamp(file: str) -> tuple | None:
+    """Changes whenever anything is written to the catalog, by this process or another one (a CLI
+    scan): SQLite's file change counter (header bytes 24-27, bumped by every commit in the default
+    journal mode) plus the file's modification time and size, for the case the counter is not
+    kept. None when the file cannot be read: the caller then does not cache."""
+    try:
+        with open(file, "rb") as f:
+            header = f.read(100)
+        stat = os.stat(file)
+    except OSError:
+        return None
+    return header[24:28], stat.st_mtime_ns, stat.st_size
+
+
+def _formats(conn: sqlite3.Connection) -> list[str]:
+    """The file formats in the catalog (extension, lower case, spellings joined: jpeg is jpg),
+    most used first. It reads every path (~40 ms on 50,000 photos), so it is kept until the
+    catalog is written to (_catalog_stamp): a removal or a scan shows up in the list at once."""
+    file = next((r["file"] for r in conn.execute("PRAGMA database_list") if r["name"] == "main"), "")
+    stamp = _catalog_stamp(file) if file else None
+    cached = _FORMATS_CACHE.get(file)
+    if stamp is not None and cached and cached[0] == stamp:
+        return cached[1]
+    counts: dict[str, int] = {}
+    for r in conn.execute(
+        "SELECT LOWER(REPLACE(path, RTRIM(path, REPLACE(path, '.', '')), '')) AS ext, COUNT(*) AS n "
+        "FROM images GROUP BY ext"
+    ):
+        ext = FORMAT_ALIASES.get(r["ext"], r["ext"])
+        if re.fullmatch(r"[a-z0-9]{1,8}", ext):  # no extension, or an odd one the filter would refuse
+            counts[ext] = counts.get(ext, 0) + r["n"]
+    formats = sorted(counts, key=lambda e: (-counts[e], e))
+    if stamp is not None:  # read before the query: a write in between only costs one more computation
+        _FORMATS_CACHE[file] = (stamp, formats)
+    return formats
+
+
 def _filter_options(conn: sqlite3.Connection) -> dict:
-    """What the filter bar offers (cameras, colors, tags), shared by the grid and the folders."""
+    """What the filter bar offers (cameras, colors, formats), shared by the grid and the folders."""
     return {
+        "formats": _formats(conn),
         "cameras": [
             r["exif_camera_model"]
             for r in conn.execute(
@@ -250,6 +311,50 @@ def _filter_options(conn: sqlite3.Connection) -> dict:
                 "WHERE dominant_color_name IS NOT NULL ORDER BY 1"
             )
         ],
+    }
+
+
+def _grid_position(conn: sqlite3.Connection, where: str, params: list, image) -> dict:
+    """Where a photo stands among the grid's results: its place (0-based), how many there are
+    and the ids of the photos before and after it, in the grid's own order (GRID_ORDER). The photo
+    need not be in the results (a link kept from an old filter): the neighbours are then the ones
+    that would surround it, and `place` is None."""
+    d, a, i = image["exif_datetime_original"], image["added_at"], image["id"]
+    col, add = "images.exif_datetime_original", "images.added_at"
+    # Grid order: date newest first with the undated last, then added_at newest first, then id.
+    if d is None:
+        before = f"({col} IS NOT NULL OR {add} > ? OR ({add} = ? AND images.id < ?))"
+        before_p = [a, a, i]
+        after = f"({col} IS NULL AND ({add} < ? OR ({add} = ? AND images.id > ?)))"
+        after_p = [a, a, i]
+    else:
+        before = (f"({col} > ? OR ({col} = ? AND {add} > ?) "
+                  f"OR ({col} = ? AND {add} = ? AND images.id < ?))")
+        before_p = [d, d, a, d, a, i]
+        after = (f"({col} IS NULL OR {col} < ? OR ({col} = ? AND {add} < ?) "
+                 f"OR ({col} = ? AND {add} = ? AND images.id > ?))")
+        after_p = [d, d, a, d, a, i]
+    total, found = conn.execute(
+        f"SELECT COUNT(*), COALESCE(MAX(images.id = ?), 0) FROM images WHERE {where}", [i, *params]
+    ).fetchone()
+    in_results = bool(found)
+    place = (
+        conn.execute(f"SELECT COUNT(*) FROM images WHERE {where} AND {before}", [*params, *before_p]).fetchone()[0]
+        if in_results else None
+    )
+    prev_row = conn.execute(
+        f"SELECT images.id FROM images WHERE {where} AND {before} "
+        f"ORDER BY {col} ASC, {add} ASC, images.id DESC LIMIT 1", [*params, *before_p]
+    ).fetchone()
+    next_row = conn.execute(
+        f"SELECT images.id FROM images WHERE {where} AND {after} "
+        f"ORDER BY {col} DESC, {add} DESC, images.id ASC LIMIT 1", [*params, *after_p]
+    ).fetchone()
+    return {
+        "place": place,
+        "total": total,
+        "prev": prev_row["id"] if prev_row else None,
+        "next": next_row["id"] if next_row else None,
     }
 
 
@@ -286,6 +391,7 @@ def _stop_server() -> None:
 
 def create_app(db_path: Path) -> Flask:
     logging_setup.setup_logging()
+    _FORMATS_CACHE.clear()
     app = Flask(__name__)
     app.config["DB_PATH"] = db_path
     app.config["STOP_SERVER"] = _stop_server  # tests replace it: they must not interrupt pytest
@@ -357,7 +463,7 @@ def create_app(db_path: Path) -> Flask:
         offset = (page - 1) * page_size
         list_sql = (
             f"SELECT id, path FROM images WHERE {where} "
-            "ORDER BY exif_datetime_original DESC, added_at DESC "
+            f"ORDER BY {GRID_ORDER} "
             "LIMIT ? OFFSET ?"
         )
         rows = conn.execute(list_sql, [*params, page_size, offset]).fetchall()
@@ -767,14 +873,43 @@ def create_app(db_path: Path) -> Flask:
         tags = db.get_tags_for_image(conn, image_id)
         exif = json.loads(row["exif_json"]) if row["exif_json"] else {}
         palette = json.loads(row["palette_json"]) if row["palette_json"] else []
+
+        # Previous / next photo: the grid's own order under the filters the grid had (`back`).
+        back_qs = request.args.get("back", "")
+        back_args = MultiDict(parse_qsl(back_qs))
+        where, params, _filters = _parse_filters(back_args)
+        pos = _grid_position(conn, where, params, row)
+
+        def grid_page(place: int | None) -> int | None:
+            return None if place is None else place // config.DEFAULT_PAGE_SIZE + 1
+
+        def back_for(place: int | None) -> str:
+            """The grid's query with `page` set to the page that holds the photo at `place`, so
+            that "back to the grid" lands where the person is after stepping through photos."""
+            page = grid_page(place)
+            if page is None:
+                return back_qs
+            kept = [(k, v) for k, v in parse_qsl(back_qs) if k != "page"]
+            return urlencode(kept + ([("page", page)] if page > 1 else []))
+
+        place = pos["place"]
+        nav = {
+            "place": None if place is None else place + 1,
+            "total": pos["total"],
+            "prev": pos["prev"],
+            "next": pos["next"],
+            "prev_back": back_for(None if place is None else place - 1),
+            "next_back": back_for(None if place is None else place + 1),
+        }
         return render_template(
             "detail.html",
+            nav=nav,
             image=row,
             filename=Path(row["path"]).name,  # a Windows path has backslashes
             tags=tags,
             exif=exif,
             palette=palette,
-            back_qs=request.args.get("back", ""),
+            back_qs=back_for(place),
             files_allowed=config.FILES_ALLOW_CHANGES,
             can_rewrite=filemods.can_rewrite(Path(row["path"])),
             edited=request.args.get("edited") == "1",

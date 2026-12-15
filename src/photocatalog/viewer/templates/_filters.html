@@ -52,6 +52,18 @@
         {% endfor %}
       </select>
     </label>
+    <label class="field">
+      <span class="field-label">{{ t('index.format_label') }}</span>
+      <select name="format">
+        <option value="">{{ t('index.all_formats') }}</option>
+        {% for f in formats %}
+          <option value="{{ f }}" {% if f == filters.format %}selected{% endif %}>{{ f | upper }}</option>
+        {% endfor %}
+        {% if filters.format and filters.format not in formats %}
+          <option value="{{ filters.format }}" selected>{{ filters.format | upper }}</option>
+        {% endif %}
+      </select>
+    </label>
     {% if not filters.burst or filters.burst == '1' %}
     <label class="check-field">
       <input type="checkbox" name="burst" value="1" {% if filters.burst == '1' %}checked{% endif %}>

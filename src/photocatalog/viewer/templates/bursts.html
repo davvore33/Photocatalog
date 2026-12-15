@@ -28,7 +28,7 @@
       <ul class="burst-shots">
         {% for s in g.shots %}
           <li>
-            <a href="{{ url_for('image_detail', image_id=s.id) }}" aria-label="{{ s.name }}">
+            <a href="{{ url_for('image_detail', image_id=s.id, back='burst=' ~ g.id) }}" aria-label="{{ s.name }}">
               <img loading="lazy" src="{{ url_for('thumb', image_id=s.id) }}" alt="">
             </a>
             <span class="shot-kinds">{{ s.kinds }}</span>

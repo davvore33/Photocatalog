@@ -1,6 +1,6 @@
 {# What is filtering the photos right now, each with a way to take it off. Needs: filters,
    endpoint, extra (see _filters.html). #}
-{% if filters.tags or filters.nodate or filters.inferred or filters.burst %}
+{% if filters.tags or filters.nodate or filters.inferred or filters.burst or filters.format %}
   <div class="active-tags" role="group" aria-label="{{ t('a11y.active_filters') }}">
     {% for tag in filters.tags %}
       {% set remaining = filters.tags | reject('equalto', tag) | list %}
@@ -19,6 +19,13 @@
       <span class="active-tag">
         {{ t('index.guessed_pill') }}
         <a href="{{ url_for(endpoint, **dict(filters, inferred='', **extra)) }}" aria-label="{{ t('index.remove_filter', name=t('index.guessed_pill')) }}"><span aria-hidden="true">&times;</span></a>
+      </span>
+    {% endif %}
+    {% if filters.format %}
+      {% set format_label = t('index.format_pill', name=filters.format | upper) %}
+      <span class="active-tag">
+        {{ format_label }}
+        <a href="{{ url_for(endpoint, **dict(filters, format='', **extra)) }}" aria-label="{{ t('index.remove_filter', name=format_label) }}"><span aria-hidden="true">&times;</span></a>
       </span>
     {% endif %}
     {% if filters.burst %}

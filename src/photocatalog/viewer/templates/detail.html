@@ -3,7 +3,24 @@
 {% block content %}
 {% from "_notice.html" import notice with context %}
 
-<a class="back" href="{{ url_for('index') }}{{ '?' + back_qs if back_qs else '' }}">{{ t('detail.back') }}</a>
+<div class="detail-top">
+  <a class="back" href="{{ url_for('index') }}{{ '?' + back_qs if back_qs else '' }}">{{ t('detail.back') }}</a>
+  <nav class="photo-nav" aria-label="{{ t('detail.nav') }}">
+    {% if nav.prev %}
+      <a class="button" rel="prev" id="photo-prev" aria-keyshortcuts="ArrowLeft"
+         href="{{ url_for('image_detail', image_id=nav.prev, back=nav.prev_back) }}">&larr; {{ t('detail.prev') }}</a>
+    {% else %}
+      <span class="button disabled" aria-disabled="true">&larr; {{ t('detail.prev') }}</span>
+    {% endif %}
+    {% if nav.place %}<span class="photo-place">{{ t('detail.place', n=nav.place, total=nav.total) }}</span>{% endif %}
+    {% if nav.next %}
+      <a class="button" rel="next" id="photo-next" aria-keyshortcuts="ArrowRight"
+         href="{{ url_for('image_detail', image_id=nav.next, back=nav.next_back) }}">{{ t('detail.next') }} &rarr;</a>
+    {% else %}
+      <span class="button disabled" aria-disabled="true">{{ t('detail.next') }} &rarr;</span>
+    {% endif %}
+  </nav>
+</div>
 
 <div class="detail">
   <div class="detail-image">
@@ -94,5 +111,6 @@ document.querySelectorAll('[data-open-url]').forEach((el) => {
   });
 });
 </script>
+<script src="{{ url_for('static', filename='photo_nav.js') }}"></script>
 
 {% endblock %}
