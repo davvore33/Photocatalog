@@ -64,9 +64,9 @@ Image editing · import/copy into a managed library · sync or cloud storage · 
 ### Browsing
 | ID | Requirement | P | Today |
 |---|---|---|---|
-| FR-11 | Grid with filters (tag, date, camera, orientation, color), sorting and pagination. | M | ✅ |
+| FR-11 | Grid with filters (tag, date, camera, orientation, color, file format), sorting and pagination. | M | ✅ |
 | FR-12 | Time-based browsing (year → month → day) and a "no date" bucket. | M | ✅ |
-| FR-13 | Detail view with EXIF and tags; open file and reveal in file manager on all three OSes. | M | 🟡 (code for 3 OSes, tested only on macOS) |
+| FR-13 | Detail view with EXIF and tags; open file and reveal in file manager on all three OSes; previous/next photo (buttons and arrow keys) in the grid's order. | M | 🟡 (code for 3 OSes, tested only on macOS) |
 | FR-14 | CSV export of the filtered results. | S | ✅ |
 | FR-15 | Multilingual UI (it, en for now), initial language from system/browser, new languages addable without touching code. | S | 🟡 (language from profile, then browser, then English; strings still live in `i18n.py`, so a new language means editing code) |
 

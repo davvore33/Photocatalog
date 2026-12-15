@@ -191,6 +191,10 @@ Il viewer è organizzato come una libreria fotografica: a sinistra il catalogo p
 
 I campi **da / a** aprono calendari a comparsa: ogni giorno con foto ha un pallino la cui intensità cresce (in scala logaritmica) con il numero di foto, tenendo conto degli altri filtri attivi. Un clic su un giorno riempie il campo, **Azzera** lo svuota; da tastiera le frecce passano da un giorno all'altro, Invio sceglie e Esc chiude il calendario riportando al campo; si può ancora scrivere una data o un mese (`2024-03`).
 
+Un filtro **formato** (JPG, ARW, PNG, ...: i formati che il catalogo ha, i più usati per primi) sceglie le foto dall'estensione del file, maiuscole o minuscole; `jpg` e `jpeg` contano come uno. Lavora sull'estensione e non sul formato che la libreria di immagini riporta (un JPEG di fotocamera risulta MPO, che nel nome del file nessuno vede), quindi quello che scegli è quello che vedi nel Finder. Si combina con tutti gli altri filtri, e l'esportazione CSV e la modalità Seleziona lo seguono (`?format=arw`).
+
+Nella pagina di una foto, **Precedente** e **Successiva** (o le frecce sinistra e destra) scorrono le foto nell'ordine della griglia da cui vieni, con gli stessi filtri, con «12 di 345» per dire dove sei; **Torna al catalogo** riporta alla pagina della griglia che contiene la foto a cui sei arrivato. Se la apri da un burst, scorrono solo quel burst.
+
 Un filtro **orientamento** (orizzontale / verticale / quadrata) usa la foto *come viene mostrata*: larghezza e altezza salvate sono i pixel grezzi (il sensore, per i RAW), quindi viene applicato il tag EXIF Orientation (una macchina tenuta in verticale salva pixel orizzontali). I cataloghi di versioni precedenti ricevono la nuova colonna al primo avvio, calcolata da dati già salvati, senza toccare i file.
 
 Il pulsante **Esporta CSV** nella barra sotto le foto scarica tutte le immagini che corrispondono ai *filtri correnti* (non solo la pagina visibile) in un CSV: nome file, percorso, dimensioni, formato, peso, camera/obiettivo/data/GPS dall'EXIF, colore dominante, tag, e l'EXIF grezzo completo in JSON.

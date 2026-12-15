@@ -189,6 +189,10 @@ The viewer is laid out like a photo library: the catalog by time on the left (ye
 
 The **from / to** fields open popup calendars: every day that has photos carries a dot whose intensity grows (on a log scale) with how many there are, under the other filters currently applied. Click a day to fill the field, **Clear** to empty it; from the keyboard, the arrow keys move between days, Enter picks one and Esc closes the calendar and returns to the field; typing a date or a month (`2024-03`) still works.
 
+A **format** filter (JPG, ARW, PNG, ...: the formats your catalog has, most used first) picks photos by the file's extension, whatever its case; `jpg` and `jpeg` count as one. It works on the extension, not on the format the image library reports (a camera JPEG is reported as MPO, which nobody sees in the file name), so what you pick is what you see in Finder. It combines with every other filter, and the CSV export and the Select mode follow it (`?format=arw`).
+
+On a photo's page, **Previous** and **Next** (or the left and right arrow keys) step through the photos in the order of the grid you came from, under the same filters, with "12 of 345" to say where you are; **Back to the catalog** returns to the grid page that holds the photo you reached. Opened from a burst, they step through that burst only.
+
 An **orientation** filter (landscape / portrait / square) uses the photo as *displayed*: the stored width/height are the raw pixels (the sensor, for RAW), so the EXIF Orientation tag is applied (a camera held vertically stores landscape pixels). Catalogs from older versions get the new column filled automatically on first open, from data already stored, without touching the files.
 
 The **Export CSV** button in the bar under the photos downloads every image matching the *current filters* (not just the visible page) as a CSV: filename, path, dimensions, format, size, camera/lens/date/GPS from EXIF, dominant color, tags, and the full raw EXIF JSON.
