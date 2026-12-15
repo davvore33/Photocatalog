@@ -481,7 +481,9 @@ def test_an_undo_for_a_step_that_is_no_longer_the_latest_is_refused(cat):
     client.post(f"/selections/{sid}/remove", data={"ids": str(ids[0])})  # done in another tab
     resp = client.post(f"/selections/{sid}/undo", data={"expect": str(seen)})
     assert resp.status_code == 400 and "cambiata nel frattempo" in text(resp)
-    assert _json(client, f"/selections/{sid}/undo", {"expect": str(seen)}).get_json() == {"error": "history_changed"}
+    refused = _json(client, f"/selections/{sid}/undo", {"expect": str(seen)})
+    assert refused.status_code == 409 and refused.get_json()["error"] == "history_changed"
+    assert "cambiata nel frattempo" in refused.get_json()["message"] and "Apri di nuovo" in refused.get_json()["message"]
     assert _members(tmp, sid) == [ids[1], ids[2]]  # nothing was undone
 
 
@@ -558,3 +560,62 @@ def test_the_script_has_what_it_needs_for_undo(cat):
     assert "form[data-history]" in js and "metaKey" in js and "syncFromServer" in js and "just-changed" in js
     page = text(client.get(f"/selections/{sid}"))
     assert 'id="history-status"' in page and 'data-undid="Annullato: {what}"' in page and 'id="selection-history"' in page
+
+
+# ---- code review of PR #17 -----------------------------------------------------------------------------------
+
+
+def test_a_refusal_has_its_words_and_a_place_on_the_page(cat):
+    client, ids, _ = cat
+    sid = _make(client, "Edit")
+    body = _json(client, f"/selections/{sid}/undo").get_json()
+    assert body["error"] == "nothing_to_undo" and "niente da annullare" in body["message"]
+    client.set_cookie("lang", "en")
+    assert "There is nothing to undo." in _json(client, f"/selections/{sid}/undo").get_json()["message"]
+    sid2 = _filled(client, ids, count=2, name="Piena")
+    page = text(client.get(f"/selections/{sid2}"))
+    assert 'id="history-message"' in page and "hidden" in page.split('id="history-message"')[1].split(">")[0]
+    js = text(client.get("/static/selection_page.js"))
+    assert "say(data.message" in js and "history-message" in js
+
+
+def test_the_script_keeps_the_focus_and_the_open_history_when_it_replaces_them(cat):
+    client, ids, _ = cat
+    js = text(client.get("/static/selection_page.js"))
+    assert "document.activeElement" in js and "details.open = wasOpen" in js
+
+
+def test_the_history_shows_the_time_of_the_person_s_clock(cat, monkeypatch):
+    import time
+
+    if not hasattr(time, "tzset"):
+        pytest.skip("no tzset on this platform")
+    client, ids, tmp = cat
+    sid = _filled(client, ids, count=2)
+    conn = db.connect(tmp / "catalog.db")
+    conn.execute("UPDATE selection_history SET created_at = '2026-07-01T17:05:09+00:00' WHERE selection_id = ?", (sid,))
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("TZ", "Europe/Rome")
+    time.tzset()
+    try:
+        assert "2026-07-01 19:05" in text(client.get(f"/selections/{sid}"))  # summer time in Italy: UTC+2
+        monkeypatch.setenv("TZ", "UTC")
+        time.tzset()
+        assert "2026-07-01 17:05" in text(client.get(f"/selections/{sid}"))
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_one_photo_taken_out_without_a_readable_name_is_not_called_photos(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, ids, count=3)
+    client.post(f"/selections/{sid}/remove", data={"ids": str(ids[0])})
+    conn = db.connect(tmp / "catalog.db")
+    conn.execute("UPDATE selection_history SET detail = '' WHERE selection_id = ? AND kind = 'remove'", (sid,))
+    conn.commit()
+    conn.close()
+    assert "Tolta 1 foto" in text(client.get(f"/selections/{sid}")) and "Tolte 1 foto" not in text(client.get(f"/selections/{sid}"))
+    client.set_cookie("lang", "en")
+    assert "Took out 1 photo" in text(client.get(f"/selections/{sid}")) and "1 photos" not in text(client.get(f"/selections/{sid}"))

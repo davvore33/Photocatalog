@@ -216,7 +216,8 @@ def remove(conn: sqlite3.Connection, selection_id: int, image_ids: list[int]) ->
     conn.execute("BEGIN IMMEDIATE")
     try:
         before = member_ids(conn, selection_id)
-        gone = [i for i in dict.fromkeys(image_ids) if i in set(before)]
+        members = set(before)  # once: a long list of ids must not rebuild it for each one
+        gone = [i for i in dict.fromkeys(image_ids) if i in members]
         for image_id in gone:
             conn.execute("DELETE FROM selection_images WHERE selection_id = ? AND image_id = ?", (selection_id, image_id))
         _renumber(conn, selection_id)
@@ -233,18 +234,19 @@ def remove(conn: sqlite3.Connection, selection_id: int, image_ids: list[int]) ->
 
 
 def move(conn: sqlite3.Connection, selection_id: int, image_id: int, delta: int) -> bool:
-    """Move a photo one place earlier (delta -1) or later (+1). False at the ends or if it is not in."""
-    order = member_ids(conn, selection_id)
-    if image_id not in order:
-        return False
-    index = order.index(image_id)
-    target = index + (-1 if delta < 0 else 1)
-    if not 0 <= target < len(order):
-        return False
-    before = list(order)
-    order[index], order[target] = order[target], order[index]
+    """Move a photo one place earlier (delta -1) or later (+1). False at the ends or if it is not in.
+    The order is read after the write lock is taken, so what is written and recorded is the order that
+    really was there, not one another request had already changed."""
     conn.execute("BEGIN IMMEDIATE")
     try:
+        order = member_ids(conn, selection_id)
+        index = order.index(image_id) if image_id in order else -1
+        target = index + (-1 if delta < 0 else 1)
+        if index < 0 or not 0 <= target < len(order):
+            conn.rollback()
+            return False
+        before = list(order)
+        order[index], order[target] = order[target], order[index]
         for position, member in enumerate(order, start=1):
             conn.execute(
                 "UPDATE selection_images SET position = ? WHERE selection_id = ? AND image_id = ?",

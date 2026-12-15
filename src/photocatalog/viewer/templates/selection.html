@@ -10,6 +10,7 @@
   <a class="button" href="{{ url_for('selection_delete', sid=sel.id) }}">{{ t('coll.delete') }}</a>
 </div>
 
+<div class="notice notice-info" id="history-message" role="status" hidden><p class="notice-what"></p></div>
 <p class="sr-only" id="history-status" role="status" data-undid="{{ t('coll.undid', what='{what}') }}" data-redid="{{ t('coll.redid', what='{what}') }}"></p>
 <div id="selection-history">
   <div class="history-bar" role="group" aria-label="{{ t('coll.history_heading') }}">
@@ -30,7 +31,7 @@
     {% if history %}
       <ol class="history-list">
         {% for h in history %}
-          <li{% if h.undone %} class="undone"{% endif %}>{{ h.label }} <span class="muted">· {{ h.created_at[:16] | replace('T', ' ') }}{% if h.undone %} · {{ t('coll.hist_undone') }}{% endif %}</span></li>
+          <li{% if h.undone %} class="undone"{% endif %}>{{ h.label }} <span class="muted">· {{ h.when }}{% if h.undone %} · {{ t('coll.hist_undone') }}{% endif %}</span></li>
         {% endfor %}
       </ol>
     {% else %}

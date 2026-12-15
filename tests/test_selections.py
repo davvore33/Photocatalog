@@ -533,3 +533,47 @@ def test_undo_of_a_selection_that_does_not_exist(conn):
         with pytest.raises(SelectionError) as err:
             walk(conn, 999)
         assert err.value.code == "not_found" and not conn.in_transaction
+
+
+# ---- code review of PR #17 -----------------------------------------------------------------------------------
+
+
+def test_taking_out_many_ids_scans_the_members_once_not_once_per_id(conn, photos, edit, monkeypatch):
+    """It was quadratic (the set of members rebuilt for every id): minutes for 23,000 ids."""
+    scans = []
+
+    class Counting(list):
+        def __iter__(self):
+            scans.append(1)
+            return super().__iter__()
+
+    real = selections.member_ids
+    monkeypatch.setattr(selections, "member_ids", lambda c, sid: Counting(real(c, sid)))
+    asked = photos[:3] * 40 + list(range(10**6, 10**6 + 200))  # many ids, repeated ones, ones that are not in it
+    assert selections.remove(conn, edit, asked) == 3
+    assert len(scans) <= 6, len(scans)  # a few passes over the list in all, whatever the number of ids
+    monkeypatch.undo()
+    assert selections.member_ids(conn, edit) == []
+
+
+def test_move_reads_the_order_only_after_it_holds_the_write_lock(conn, photos, edit, monkeypatch):
+    seen = []
+    real = selections.member_ids
+
+    def watching(c, selection_id):
+        seen.append(c.in_transaction)  # True once BEGIN IMMEDIATE has run
+        return real(c, selection_id)
+
+    monkeypatch.setattr(selections, "member_ids", watching)
+    assert selections.move(conn, edit, photos[0], +1) is True
+    assert seen and all(seen), seen
+    seen.clear()
+    assert selections.move(conn, edit, photos[0], -1) is True  # back: a step like any other
+    assert selections.move(conn, edit, photos[0], -1) is False  # now first: nothing to do, and the lock is let go
+    assert not conn.in_transaction and all(seen)
+
+
+def test_a_move_of_a_photo_that_is_not_in_the_selection_does_nothing(conn, photos, edit):
+    before = len(selections.history(conn, edit))
+    assert selections.move(conn, edit, photos[4], +1) is False
+    assert len(selections.history(conn, edit)) == before and not conn.in_transaction

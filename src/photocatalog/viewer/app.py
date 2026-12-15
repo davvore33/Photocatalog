@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse
 
@@ -1104,6 +1105,7 @@ def create_app(db_path: Path) -> Flask:
         steps = selections.history(conn, sid)
         for step in steps:
             step["label"] = _history_label(step)
+            step["when"] = _local_time(step["created_at"])
         undo_step, redo_step = selections.next_undo(conn, sid), selections.next_redo(conn, sid)
         return render_template(
             "selection.html", sel=chosen, rows=selections.members(conn, sid),
@@ -1112,14 +1114,23 @@ def create_app(db_path: Path) -> Flask:
             redo=redo_step, redo_label=_history_label(redo_step) if redo_step else "",
         )
 
+    def _local_time(stamp: str) -> str:
+        """A step's time as the person's own clock shows it (the viewer runs on their computer): stored in UTC."""
+        try:
+            return datetime.fromisoformat(stamp).astimezone().strftime("%Y-%m-%d %H:%M")
+        except ValueError:
+            return stamp[:16].replace("T", " ")
+
     def _history_label(step: dict) -> str:
         """What a step did, in the person's language ("Added 3 photos", "Took out IMG_0012.jpg")."""
         lang, n, name = current_lang(), step["n"], step["detail"]
         if step["kind"] == "add":
             return i18n.translate(lang, "coll.hist.add_one") if n == 1 else i18n.translate(lang, "coll.hist.add", n=n)
         if step["kind"] == "remove":
-            return i18n.translate(lang, "coll.hist.remove_one", name=name) if name else i18n.translate(lang, "coll.hist.remove", n=n)
-        return i18n.translate(lang, "coll.hist.move", name=name)
+            if name:
+                return i18n.translate(lang, "coll.hist.remove_one", name=name)
+            return i18n.translate(lang, "coll.hist.remove_one_unnamed") if n == 1 else i18n.translate(lang, "coll.hist.remove", n=n)
+        return i18n.translate(lang, "coll.hist.move", name=name) if name else i18n.translate(lang, "coll.hist.move_unnamed")
 
     def _history_step(sid: int, which: str):
         _selection_or_404(sid)
@@ -1129,8 +1140,11 @@ def create_app(db_path: Path) -> Flask:
         try:
             step = (selections.undo if which == "undo" else selections.redo)(get_conn(), sid, expect_id)
         except selections.SelectionError as err:
-            if wants_json:  # the page shows the state the server has, and the buttons with it
-                return jsonify({"error": err.code}), 409
+            if wants_json:  # the page shows the state the server has, and says why nothing was done
+                lang = current_lang()
+                code = err.code if err.code in SELECTION_ERROR_CODES else "bad_request"
+                message = f"{i18n.translate(lang, f'coll.err.{code}')} {i18n.translate(lang, f'coll.err.{code}.action')}"
+                return jsonify({"error": err.code, "message": message}), 409
             return _selection_error(err, 404 if err.code == "not_found" else 400)
         if wants_json:
             return jsonify({"ok": True, "which": which, "label": _history_label(step), "focus": step["focus"]})

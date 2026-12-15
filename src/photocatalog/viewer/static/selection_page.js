@@ -53,10 +53,32 @@
             window.location.reload();
             return false;
           }
+          // Replacing an element loses what the person had done to it: which button had the focus and
+          // whether the History list was open. Put both back on the new one.
+          const focused = current.contains(document.activeElement) ? document.activeElement : null;
+          const kind = focused && focused.closest('form[data-history]') ? focused.closest('form[data-history]').dataset.history : null;
+          const wasOpen = current.querySelector('details') ? current.querySelector('details').open : null;
           current.replaceWith(next);
+          const details = next.querySelector('details');
+          if (details && wasOpen !== null) details.open = wasOpen;
+          if (focused) {
+            const same = kind && next.querySelector('form[data-history="' + kind + '"] button:not(:disabled)');
+            const other = next.querySelector('form[data-history] button:not(:disabled)'); // the one that did it is off now
+            (same || other || next.querySelector('summary')).focus();
+          }
         }
         return true;
       });
+  }
+
+  // The words of a refusal ("the selection changed in the meantime"), where everyone can see them; a
+  // success hides them again.
+  function say(message) {
+    const box = $('history-message');
+    if (!box) return;
+    const line = box.querySelector('.notice-what');
+    if (line) line.textContent = message || '';
+    box.hidden = !message;
   }
 
   function announce(which, what) {
@@ -137,8 +159,11 @@
             if (!synced) return;
             refreshPlaces();
             if (ok) {
+              say('');
               announce(which, data.label);
               show(data.focus);
+            } else {
+              say(data.message || '');
             }
           }),
         () => {
