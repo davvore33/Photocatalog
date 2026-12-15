@@ -12,7 +12,7 @@
     {% else %}
       <span class="button disabled" aria-disabled="true">&larr; {{ t('detail.prev') }}</span>
     {% endif %}
-    {% if nav.place %}<span class="photo-place" aria-live="polite">{{ t('detail.place', n=nav.place, total=nav.total) }}</span>{% endif %}
+    {% if nav.place %}<span class="photo-place">{{ t('detail.place', n=nav.place, total=nav.total) }}</span>{% endif %}
     {% if nav.next %}
       <a class="button" rel="next" id="photo-next" aria-keyshortcuts="ArrowRight"
          href="{{ url_for('image_detail', image_id=nav.next, back=nav.next_back) }}">{{ t('detail.next') }} &rarr;</a>

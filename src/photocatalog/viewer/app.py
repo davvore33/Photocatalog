@@ -3,13 +3,13 @@ import csv
 import io
 import json
 import logging
+import os
 import re
 import signal
 import sqlite3
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse
 
@@ -45,7 +45,6 @@ ORIENTATIONS = ("landscape", "portrait", "square")
 # extensions are one format under two spellings and the filter treats them as one.
 FORMAT_ALIASES = {"jpeg": "jpg", "jpe": "jpg", "tiff": "tif", "heif": "heic"}
 FORMAT_SPELLINGS = {"jpg": ("jpg", "jpeg", "jpe"), "tif": ("tif", "tiff"), "heic": ("heic", "heif")}
-FORMATS_CACHE_SECONDS = 10
 
 # The order of the grid. `id` last makes it total (photos taken in the same second and added in
 # the same scan tie on the other two) and is what the index idx_images_sort already ends with, so
@@ -254,16 +253,31 @@ def _parse_filters(args) -> tuple[str, list, dict]:
     return " AND ".join(clauses), params, filters
 
 
-_FORMATS_CACHE: dict[str, tuple[float, list[str]]] = {}  # catalog file -> (when, formats)
+_FORMATS_CACHE: dict[str, tuple[tuple, list[str]]] = {}  # catalog file -> (stamp, formats)
+
+
+def _catalog_stamp(file: str) -> tuple | None:
+    """Changes whenever anything is written to the catalog, by this process or another one (a CLI
+    scan): SQLite's file change counter (header bytes 24-27, bumped by every commit in the default
+    journal mode) plus the file's modification time and size, for the case the counter is not
+    kept. None when the file cannot be read: the caller then does not cache."""
+    try:
+        with open(file, "rb") as f:
+            header = f.read(100)
+        stat = os.stat(file)
+    except OSError:
+        return None
+    return header[24:28], stat.st_mtime_ns, stat.st_size
 
 
 def _formats(conn: sqlite3.Connection) -> list[str]:
     """The file formats in the catalog (extension, lower case, spellings joined: jpeg is jpg),
-    most used first. It reads every path (~40 ms on 50,000 photos), so it is kept for a few
-    seconds: a scan that adds a format shows up in the list almost at once."""
+    most used first. It reads every path (~40 ms on 50,000 photos), so it is kept until the
+    catalog is written to (_catalog_stamp): a removal or a scan shows up in the list at once."""
     file = next((r["file"] for r in conn.execute("PRAGMA database_list") if r["name"] == "main"), "")
+    stamp = _catalog_stamp(file) if file else None
     cached = _FORMATS_CACHE.get(file)
-    if cached and time.monotonic() - cached[0] < FORMATS_CACHE_SECONDS:
+    if stamp is not None and cached and cached[0] == stamp:
         return cached[1]
     counts: dict[str, int] = {}
     for r in conn.execute(
@@ -274,7 +288,8 @@ def _formats(conn: sqlite3.Connection) -> list[str]:
         if re.fullmatch(r"[a-z0-9]{1,8}", ext):  # no extension, or an odd one the filter would refuse
             counts[ext] = counts.get(ext, 0) + r["n"]
     formats = sorted(counts, key=lambda e: (-counts[e], e))
-    _FORMATS_CACHE[file] = (time.monotonic(), formats)
+    if stamp is not None:  # read before the query: a write in between only costs one more computation
+        _FORMATS_CACHE[file] = (stamp, formats)
     return formats
 
 
@@ -319,10 +334,10 @@ def _grid_position(conn: sqlite3.Connection, where: str, params: list, image) ->
         after = (f"({col} IS NULL OR {col} < ? OR ({col} = ? AND {add} < ?) "
                  f"OR ({col} = ? AND {add} = ? AND images.id > ?))")
         after_p = [d, d, a, d, a, i]
-    total = conn.execute(f"SELECT COUNT(*) FROM images WHERE {where}", params).fetchone()[0]
-    in_results = conn.execute(
-        f"SELECT 1 FROM images WHERE images.id = ? AND {where}", [i, *params]
-    ).fetchone() is not None
+    total, found = conn.execute(
+        f"SELECT COUNT(*), COALESCE(MAX(images.id = ?), 0) FROM images WHERE {where}", [i, *params]
+    ).fetchone()
+    in_results = bool(found)
     place = (
         conn.execute(f"SELECT COUNT(*) FROM images WHERE {where} AND {before}", [*params, *before_p]).fetchone()[0]
         if in_results else None

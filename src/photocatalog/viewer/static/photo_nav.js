@@ -15,6 +15,9 @@
     const link = event.key === 'ArrowLeft' ? prev : next;
     if (!link) return;
     event.preventDefault();
+    // A held key repeats before the next page has loaded: one step per press, or several
+    // navigations pile up and the page skips photos.
+    if (event.repeat) return;
     window.location.href = link.href;
   });
 })();

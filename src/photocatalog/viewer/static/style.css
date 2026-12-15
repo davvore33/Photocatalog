@@ -883,7 +883,7 @@ body.wide { max-width: none; }
 .detail-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .photo-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .photo-place { color: var(--muted); }
-.button.disabled { color: var(--muted); cursor: default; opacity: 0.6; }
+.button.disabled { color: var(--muted); cursor: default; border-style: dashed; }  /* no opacity: the muted colour already passes 4.5:1 */
 .button.disabled:hover { border-color: var(--border); }
 
 /* Removing and editing a photo: the detail page's "Manage" links and the pages they lead to. */

@@ -126,16 +126,34 @@ def test_the_format_filter_works_on_the_folders_page_too(formats):
     assert client.get("/folders", query_string={"format": "arw"}).status_code == 200
 
 
-def test_the_formats_are_listed_again_after_a_scan_added_one(tmp_path):
-    app, _ = _app(tmp_path, [_row("/p/a.jpg")])
+def _format_options(client):
+    html = text(client.get("/"))
+    return re.findall(r'<option value="([a-z0-9]+)"', html.split('name="format"')[1].split("</select>")[0])
+
+
+def test_the_formats_follow_the_catalog_at_once_with_no_waiting(tmp_path):
+    """The list is cached, but a write (a scan, a removal, a renamed file) shows on the next page."""
+    app, ids = _app(tmp_path, [_row("/p/a.jpg"), _row("/p/b.png", "2026:03:01 10:00:01")])
     with app.test_client() as c:
-        assert "heic" not in text(c.get("/")).split('name="format"')[1].split("</select>")[0].lower()
-    viewer._FORMATS_CACHE.clear()  # what ten seconds do
-    conn = db.connect(tmp_path / "catalog.db")
-    db.insert_image(conn, _row("/p/b.HEIF", "2026:03:01 10:00:09"))
-    conn.close()
-    with app.test_client() as c:
-        assert 'value="heic"' in text(c.get("/"))  # heif is heic
+        assert _format_options(c) == ["jpg", "png"]
+        conn = db.connect(tmp_path / "catalog.db")
+        db.insert_image(conn, _row("/p/c.HEIF", "2026:03:01 10:00:02"))  # a scan added one (heif is heic)
+        conn.close()
+        assert sorted(_format_options(c)) == ["heic", "jpg", "png"]
+        conn = db.connect(tmp_path / "catalog.db")
+        conn.execute("DELETE FROM images WHERE id = ?", (ids[1],))  # the only png is removed
+        conn.commit()
+        conn.close()
+        assert sorted(_format_options(c)) == ["heic", "jpg"]
+        conn = db.connect(tmp_path / "catalog.db")
+        conn.execute("UPDATE images SET path = '/p/a.tiff' WHERE id = ?", (ids[0],))  # a move that changes the extension
+        conn.commit()
+        conn.close()
+        assert sorted(_format_options(c)) == ["heic", "tif"]
+
+
+def test_a_catalog_that_cannot_be_read_is_not_cached():
+    assert viewer._catalog_stamp("/no/such/catalog.db") is None
 
 
 # ---- previous and next -----------------------------------------------------------------------------
