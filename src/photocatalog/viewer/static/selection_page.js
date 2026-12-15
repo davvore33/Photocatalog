@@ -45,19 +45,27 @@
         if (!response.ok) throw new Error('status ' + response.status);
         return response.json();
       })
-      .then(() => {
-        const next = cell.nextElementSibling || cell.previousElementSibling;
-        cell.remove();
-        if (refresh() === 0) {
-          window.location.reload(); // the page for an empty selection
-          return;
+      .then(
+        (answer) => {
+          const next = cell.nextElementSibling || cell.previousElementSibling;
+          cell.remove();
+          const shown = refresh();
+          // The server's count is the truth: if it is not what the page shows (the selection changed in
+          // another tab) or the selection is now empty, load the page again instead of showing wrong places.
+          if (shown === 0 || (typeof answer.remaining === 'number' && answer.remaining !== shown)) {
+            window.location.reload();
+            return;
+          }
+          const again = next && next.querySelector('form[data-take-out] button'); // keyboard: carry on from here
+          if (again) again.focus();
+        },
+        // Only a request that did not get through (no network, a 4xx/5xx) falls back to the normal form.
+        // An error in the code above is not caught here: the photo is already out on the server, and
+        // sending the form again would do nothing on a form that is no longer in the page.
+        () => {
+          if (button) button.disabled = false;
+          form.submit();
         }
-        const again = next && next.querySelector('form[data-take-out] button'); // keyboard: carry on from here
-        if (again) again.focus();
-      })
-      .catch(() => {
-        if (button) button.disabled = false;
-        form.submit(); // the normal way: the server answers with the page
-      });
+      );
   });
 })();

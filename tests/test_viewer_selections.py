@@ -425,6 +425,7 @@ def test_the_page_carries_what_the_script_needs(cat):
     assert "selection_page.js" in html
     js = text(client.get("/static/selection_page.js"))
     assert "application/json" in js and "form.submit()" in js  # the fallback is the normal form
+    assert "answer.remaining" in js  # the server's count is checked against what the page shows
     client.set_cookie("lang", "en")
     html = text(client.get(f"/selections/{sid}"))
     assert 'data-count-many="{n} photos"' in html and 'data-copy-button="Copy {n} files"' in html
