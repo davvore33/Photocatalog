@@ -619,3 +619,111 @@ def test_one_photo_taken_out_without_a_readable_name_is_not_called_photos(cat):
     assert "Tolta 1 foto" in text(client.get(f"/selections/{sid}")) and "Tolte 1 foto" not in text(client.get(f"/selections/{sid}"))
     client.set_cookie("lang", "en")
     assert "Took out 1 photo" in text(client.get(f"/selections/{sid}")) and "1 photos" not in text(client.get(f"/selections/{sid}"))
+
+
+# ---- "Sort by" and the export window ------------------------------------------------------------------------------
+
+
+def test_the_page_offers_a_sort_menu_and_an_export_window(cat):
+    client, ids, _ = cat
+    sid = _filled(client, ids, count=3)
+    html = client.get(f"/selections/{sid}").get_data(as_text=True)
+    assert 'action="/selections/%d/sort"' % sid in html and 'name="by"' in html
+    for option in selections.SORT_OPTIONS:
+        assert f'value="{option}"' in html
+    assert "Ordine di aggiunta alla selezione" in unescape(html)
+    # the window, and the script that fills it, are there for this machine's browser; the plain
+    # CSV link and the "Copy" section stay for a browser that has no script
+    assert 'id="export-dialog"' in html and 'id="export-open"' in html and "selection_export.js" in html
+    assert 'id="csv-link"' in html and 'id="copy-details"' in html and 'id="copy-form"' in html
+    other = client.get(f"/selections/{sid}", environ_overrides={"REMOTE_ADDR": "10.0.0.7"}).get_data(as_text=True)
+    assert 'id="export-dialog"' not in other and 'id="export-open"' not in other and 'id="csv-link"' in other
+
+
+def test_sorting_reorders_says_so_and_can_be_undone(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, [ids[2], ids[0], ids[1]], count=3)
+    resp = client.post(f"/selections/{sid}/sort", data={"by": "date-asc"})
+    assert resp.status_code == 303 and resp.headers["Location"].endswith(f"/selections/{sid}?sorted=date-asc")
+    assert _members(tmp, sid) == [ids[0], ids[1], ids[2]]
+    page = text(client.get(resp.headers["Location"]))
+    assert "Selezione ordinata: Data di scatto, dalla più vecchia" in page
+    assert "Ordinata: Data di scatto, dalla più vecchia" in page  # the history says it too
+    client.post(f"/selections/{sid}/undo")
+    assert _members(tmp, sid) == [ids[2], ids[0], ids[1]]  # the hand-made order is back
+
+
+def test_sorting_what_is_already_sorted_says_nothing_changed(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, ids, count=3)  # added in date order already
+    resp = client.post(f"/selections/{sid}/sort", data={"by": "date-asc"})
+    assert resp.headers["Location"].endswith("?sorted=same")
+    assert "già in questo ordine" in text(client.get(resp.headers["Location"]))
+    assert "Ordinata" not in text(client.get(f"/selections/{sid}"))  # no step was recorded
+
+
+def test_sorting_by_a_made_up_order_is_refused(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, ids, count=3)
+    before = _members(tmp, sid)
+    assert client.post(f"/selections/{sid}/sort", data={"by": "rating-asc"}).status_code == 400
+    assert client.post(f"/selections/{sid}/sort", data={}).status_code == 400
+    assert client.post("/selections/999/sort", data={"by": "date-asc"}).status_code == 404
+    assert _members(tmp, sid) == before
+
+
+def test_a_made_up_sorted_parameter_shows_no_notice(cat):
+    client, ids, _ = cat
+    sid = _filled(client, ids, count=2)
+    page = text(client.get(f"/selections/{sid}?sorted=<script>"))
+    assert "Selezione ordinata" not in page and "già in questo ordine" not in page
+    assert "sorted=<" not in page  # the value is only ever used if it is one of the orders (the language links encode it)
+
+
+def test_the_export_window_gets_json_it_can_show(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, [ids[4], ids[1]], count=2)
+    resp = client.post(f"/selections/{sid}/copy", data={"dest": str(tmp / "consegna")}, headers={"Accept": "application/json"})
+    body = resp.get_json()
+    assert resp.status_code == 200 and body["ok"] is True
+    assert "Copiati 2 file" in body["notices"][0]["what"] and body["notices"][0]["kind"] == "info"
+    assert sorted(p.name for p in (tmp / "consegna").iterdir()) == ["01_IMG_4.jpg", "02_IMG_1.jpg"]
+    again = client.post(f"/selections/{sid}/copy", data={"dest": str(tmp / "consegna")}, headers={"Accept": "application/json"}).get_json()
+    assert [n["kind"] for n in again["notices"]] == ["info", "warning"] and "c'erano già" in again["notices"][1]["what"]
+
+
+def test_the_export_window_is_told_why_a_destination_does_not_work(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, ids, count=1)
+    resp = client.post(f"/selections/{sid}/copy", data={"dest": "relative/out"}, headers={"Accept": "application/json"})
+    body = resp.get_json()
+    assert resp.status_code == 400 and body["ok"] is False
+    assert body["notices"][0]["kind"] == "error" and "percorso completo" in body["notices"][0]["what"] and body["notices"][0]["action"]
+
+
+@pytest.mark.parametrize("lang,disk_text,source_text", [
+    ("it", "«Consegna» non è collegato", "Gli originali sono su «NAS», che non è collegato"),
+    ("en", "“Consegna” is not connected", "The originals are on “NAS”, which is not connected"),
+])
+def test_a_disk_that_is_not_connected_is_named_in_the_error(cat, monkeypatch, lang, disk_text, source_text):
+    client, ids, tmp = cat
+    client.set_cookie("lang", lang)
+    real = selections._mount_root
+    gone = {str(tmp / "Consegna"): tmp / "Consegna", str(tmp / "shots"): tmp / "NAS"}  # the photos' folder plays the NAS
+
+    def fake(path):
+        for prefix, root in gone.items():
+            if str(path).startswith(prefix):
+                return type(path)(root)
+        return real(path)
+
+    monkeypatch.setattr(selections, "_mount_root", fake)
+    sid = _filled(client, ids, count=2)
+    # the destination is on a disk that is not there (the originals are on another that is not either:
+    # the destination is checked first)
+    body = client.post(f"/selections/{sid}/copy", data={"dest": str(tmp / "Consegna" / "job")}, headers={"Accept": "application/json"}).get_json()
+    assert body["ok"] is False and disk_text in body["notices"][0]["what"]
+    assert not (tmp / "Consegna").exists()
+    # and as a page, when the browser has no script
+    page = client.post(f"/selections/{sid}/copy", data={"dest": str(tmp / "out")})
+    assert page.status_code == 400 and source_text in text(page) and not (tmp / "out").exists()

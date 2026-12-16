@@ -909,6 +909,28 @@ body.wide { max-width: none; }
 .history-list { margin: 0; padding-left: var(--space-5); }
 .history-list li.undone { color: var(--muted); text-decoration: line-through; }
 .inline-form { display: inline-block; margin: var(--space-1) 0 0; }
+.sort-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-3); }
+.sort-form select, .sort-form button {
+  min-height: var(--target); padding: 0.4rem 0.9rem; border-radius: var(--r-ctl);
+  border: 1px solid var(--border); background: var(--bg-card); color: var(--fg); font: inherit;
+}
+.sort-form button { cursor: pointer; }
+.sort-form button:hover, .sort-form select:hover { border-color: var(--accent); }
+/* The export window: the copy form of the page, asked for in a modal <dialog>. */
+.export-dialog {
+  width: min(42rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-5);
+  border: 1px solid var(--border); border-radius: var(--r-card);
+  background: var(--bg); color: var(--fg); box-shadow: var(--shadow-pop);
+}
+.export-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+.export-dialog h2 { margin-top: 0; }
+.export-dialog .fsec, .export-dialog .manage-form { margin-top: var(--space-3); }
+.export-dialog .export-links { margin: var(--space-3) 0; }
+.export-dialog .form-actions button {
+  min-height: var(--target); padding: 0.4rem 0.9rem; border-radius: var(--r-ctl);
+  border: 1px solid var(--border); background: var(--bg-card); color: var(--fg); font: inherit; cursor: pointer;
+}
+.export-dialog .form-actions button:disabled { color: var(--muted); cursor: default; }
 .cell.just-changed { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: var(--r-card); }
 .button, .manage-form button {
   display: inline-flex; align-items: center; min-height: var(--target);

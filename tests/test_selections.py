@@ -577,3 +577,157 @@ def test_a_move_of_a_photo_that_is_not_in_the_selection_does_nothing(conn, photo
     before = len(selections.history(conn, edit))
     assert selections.move(conn, edit, photos[4], +1) is False
     assert len(selections.history(conn, edit)) == before and not conn.in_transaction
+
+
+# ---- sorting the selection, and a disk that is not connected --------------------------------------------------
+
+
+def _varied(conn):
+    """Four photos with different dates, sizes and names, and one with no date taken."""
+    rows = [
+        ("/p/b_second.jpg", "2026:03:02 10:00:00", 300, "2026-04-03"),
+        ("/p/A_first.jpg", "2026:03:01 10:00:00", 100, "2026-04-04"),
+        ("/p/c_third.jpg", "2026:03:03 10:00:00", 200, "2026-04-01"),
+        ("/q/D_nodate.jpg", None, 400, "2026-04-02"),
+    ]
+    return [_photo(conn, path, exif_datetime_original=when, file_size=size, added_at=added) for path, when, size, added in rows]
+
+
+@pytest.mark.parametrize("by,expected", [
+    ("date-asc", [1, 0, 2, 3]),    # the photo with no date goes last, whichever way
+    ("date-desc", [2, 0, 1, 3]),
+    ("name-asc", [1, 0, 2, 3]),    # a, b, c, d: case does not matter
+    ("name-desc", [3, 2, 0, 1]),
+    ("size-asc", [1, 2, 0, 3]),
+    ("size-desc", [3, 0, 2, 1]),
+    ("added-asc", [2, 3, 0, 1]),   # added to the catalog
+    ("added-desc", [1, 0, 3, 2]),
+])
+def test_sorting_puts_the_selection_in_the_order_asked(conn, by, expected):
+    ids = _varied(conn)
+    sid = selections.create(conn, "S")
+    selections.add(conn, sid, ids)
+    assert selections.sort_order(conn, sid, by) is True
+    assert selections.member_ids(conn, sid) == [ids[i] for i in expected]
+    assert [r["position"] for r in selections.members(conn, sid)] == [1, 2, 3, 4]
+
+
+def test_sorting_is_one_step_that_undo_and_redo_take_back_and_do_again(conn):
+    ids = _varied(conn)
+    sid = selections.create(conn, "S")
+    selections.add(conn, sid, [ids[2], ids[0], ids[3], ids[1]])  # a hand-made order
+    by_hand = selections.member_ids(conn, sid)
+    selections.sort_order(conn, sid, "name-asc")
+    assert selections.member_ids(conn, sid) != by_hand
+    step = selections.next_undo(conn, sid)
+    assert step["kind"] == "sort" and step["detail"] == "name-asc" and step["n"] == 4
+    selections.undo(conn, sid)
+    assert selections.member_ids(conn, sid) == by_hand  # the hand-made order is back
+    selections.redo(conn, sid)
+    assert selections.member_ids(conn, sid) == [ids[1], ids[0], ids[2], ids[3]]
+
+
+def test_sorting_a_selection_already_in_that_order_changes_and_records_nothing(conn):
+    ids = _varied(conn)
+    sid = selections.create(conn, "S")
+    selections.add(conn, sid, ids)
+    selections.sort_order(conn, sid, "size-asc")
+    steps = len(selections.history(conn, sid))
+    assert selections.sort_order(conn, sid, "size-asc") is False
+    assert len(selections.history(conn, sid)) == steps
+
+
+def test_photos_that_tie_keep_the_order_they_had(conn):
+    ids = [_photo(conn, f"/p/{n}.jpg", file_size=10) for n in "cab"]  # three of the same size
+    sid = selections.create(conn, "S")
+    selections.add(conn, sid, ids)
+    assert selections.sort_order(conn, sid, "size-asc") is False  # all equal: nothing moves
+    assert selections.member_ids(conn, sid) == ids
+    selections.move(conn, sid, ids[2], -1)
+    moved = selections.member_ids(conn, sid)
+    assert selections.sort_order(conn, sid, "size-desc") is False and selections.member_ids(conn, sid) == moved
+
+
+def test_the_order_of_arrival_comes_back_after_moving_things_about(conn):
+    ids = _varied(conn)
+    sid = selections.create(conn, "S")
+    selections.add(conn, sid, [ids[0]])
+    selections.add(conn, sid, [ids[1], ids[2]])
+    conn.execute("UPDATE selection_images SET added_at = '2026-05-01T10:00:00' WHERE image_id = ?", (ids[0],))
+    conn.execute("UPDATE selection_images SET added_at = '2026-05-02T10:00:00' WHERE image_id IN (?, ?)", (ids[1], ids[2]))
+    conn.commit()
+    selections.move(conn, sid, ids[2], -1)
+    selections.move(conn, sid, ids[2], -1)
+    assert selections.member_ids(conn, sid)[0] == ids[2]
+    selections.sort_order(conn, sid, "joined-asc")
+    assert selections.member_ids(conn, sid)[0] == ids[0]  # the first that was added is first again
+    selections.sort_order(conn, sid, "joined-desc")
+    assert selections.member_ids(conn, sid)[-1] == ids[0]
+
+
+def test_sorting_refuses_an_unknown_order_and_a_missing_selection(conn):
+    ids = _varied(conn)
+    sid = selections.create(conn, "S")
+    selections.add(conn, sid, ids)
+    with pytest.raises(SelectionError) as err:
+        selections.sort_order(conn, sid, "rating-asc")
+    assert err.value.code == "bad_request"
+    with pytest.raises(SelectionError) as err:
+        selections.sort_order(conn, 99, "date-asc")
+    assert err.value.code == "not_found"
+
+
+def test_a_disk_is_recognised_by_the_folder_it_appears_as():
+    from pathlib import PurePosixPath, PureWindowsPath
+    root = selections._mount_root
+    assert root(PurePosixPath("/Volumes/NAS/Photos/a.jpg")) == PurePosixPath("/Volumes/NAS")
+    assert root(PurePosixPath("/mnt/backup/x")) == PurePosixPath("/mnt/backup")
+    assert root(PurePosixPath("/media/me/DISK/x")) == PurePosixPath("/media/me/DISK")
+    assert root(PurePosixPath("/run/media/me/DISK/x")) == PurePosixPath("/run/media/me/DISK")
+    assert root(PurePosixPath("/Users/me/Pictures/a.jpg")) is None  # the machine's own disk
+    assert root(PurePosixPath("/Volumes")) is None
+    assert root(PureWindowsPath("D:/Photos/a.jpg")) == PureWindowsPath("D:/")
+    assert root(PureWindowsPath("//nas/share/a/b.jpg")) == PureWindowsPath("//nas/share/")
+
+
+def _gone_disk(monkeypatch, tmp_path, *names):
+    """Make the folders under tmp_path/<name> count as a disk that is not connected."""
+    real = selections._mount_root
+    gone = {str(tmp_path / n): tmp_path / n for n in names}
+
+    def fake(path):
+        for prefix, root in gone.items():
+            if str(path).startswith(prefix):
+                return type(path)(root)
+        return real(path)
+
+    monkeypatch.setattr(selections, "_mount_root", fake)
+
+
+def test_a_destination_on_a_disk_that_is_not_connected_says_so(conn, photos, tmp_path, monkeypatch):
+    sid = _selection_of(conn, photos, [0, 1])
+    _gone_disk(monkeypatch, tmp_path, "Delivery")
+    with pytest.raises(SelectionError) as err:
+        selections.copy_files(conn, sid, tmp_path / "Delivery" / "job")
+    assert err.value.code == "disk_unreachable" and err.value.detail == "Delivery"
+    assert not (tmp_path / "Delivery").exists()  # nothing was made
+
+
+def test_originals_on_a_disk_that_is_not_connected_copy_nothing_and_make_no_folder(conn, tmp_path, monkeypatch):
+    ids = [_photo(conn, tmp_path / "NAS" / f"IMG_{i}.jpg") for i in range(3)]
+    sid = selections.create(conn, "S")
+    selections.add(conn, sid, ids)
+    _gone_disk(monkeypatch, tmp_path, "NAS")
+    with pytest.raises(SelectionError) as err:
+        selections.copy_files(conn, sid, tmp_path / "out")
+    assert err.value.code == "source_unreachable" and err.value.detail == "NAS"
+    assert not (tmp_path / "out").exists()
+
+
+def test_only_some_originals_on_a_disk_that_is_not_connected_still_copies_the_rest(conn, photos, tmp_path, monkeypatch):
+    gone = _photo(conn, tmp_path / "NAS" / "lost.jpg")
+    sid = selections.create(conn, "S")
+    selections.add(conn, sid, [photos[0], gone, photos[1]])
+    _gone_disk(monkeypatch, tmp_path, "NAS")
+    report = selections.copy_files(conn, sid, tmp_path / "out")
+    assert len(report.copied) == 2 and report.missing == [tmp_path / "NAS" / "lost.jpg"]

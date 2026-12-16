@@ -42,7 +42,7 @@ BURSTS_PER_PAGE = 10
 SELECTION_ERROR_CODES = (
     "name_empty", "name_long", "name_taken", "not_found", "dest_relative", "dest_not_folder",
     "dest_parent_missing", "dest_failed", "empty_selection", "bad_request",
-    "nothing_to_undo", "nothing_to_redo", "history_changed",
+    "nothing_to_undo", "nothing_to_redo", "history_changed", "disk_unreachable", "source_unreachable",
 )
 
 ORIENTATIONS = ("landscape", "portrait", "square")
@@ -1038,13 +1038,17 @@ def create_app(db_path: Path) -> Flask:
 
     # ---- saved selections ("an edit"): selections.py ----
 
-    def _selection_error(err: selections.SelectionError, status: int = 400):
+    def _selection_error_texts(err: selections.SelectionError) -> tuple[str, str]:
+        """What went wrong and what to do, in the person's language (a disk's name goes into the text)."""
         lang = current_lang()
         code = err.code if err.code in SELECTION_ERROR_CODES else "bad_request"
-        return _result(
-            "error", i18n.translate(lang, f"coll.err.{code}"), status=status,
-            action=i18n.translate(lang, f"coll.err.{code}.action"), detail=err.detail,
-        )
+        name = err.detail or ""
+        return (i18n.translate(lang, f"coll.err.{code}", name=name),
+                i18n.translate(lang, f"coll.err.{code}.action", name=name))
+
+    def _selection_error(err: selections.SelectionError, status: int = 400):
+        what, action = _selection_error_texts(err)
+        return _result("error", what, status=status, action=action, detail=err.detail)
 
     def _with_params(url: str, **params) -> str:
         parts = urlparse(url)
@@ -1107,8 +1111,17 @@ def create_app(db_path: Path) -> Flask:
             step["label"] = _history_label(step)
             step["when"] = _local_time(step["created_at"])
         undo_step, redo_step = selections.next_undo(conn, sid), selections.next_redo(conn, sid)
+        lang = current_lang()
+        sort_menu = [(o, i18n.translate(lang, _sort_label_key(o))) for o in selections.SORT_OPTIONS]
+        sorted_arg = request.args.get("sorted", "")
+        sorted_note = ""  # what the notice after "Sort" says
+        if sorted_arg == "same":
+            sorted_note = i18n.translate(lang, "coll.sorted_same")
+        elif sorted_arg in selections.SORT_OPTIONS:
+            sorted_note = i18n.translate(lang, "coll.sorted_done", how=i18n.translate(lang, _sort_label_key(sorted_arg)))
         return render_template(
             "selection.html", sel=chosen, rows=selections.members(conn, sid),
+            sort_menu=sort_menu, sorted_note=sorted_note,
             local=request.remote_addr in _LOOPBACK_ADDRS, history=steps,
             undo=undo_step, undo_label=_history_label(undo_step) if undo_step else "",
             redo=redo_step, redo_label=_history_label(redo_step) if redo_step else "",
@@ -1121,9 +1134,15 @@ def create_app(db_path: Path) -> Flask:
         except ValueError:
             return stamp[:16].replace("T", " ")
 
+    def _sort_label_key(option: str) -> str:
+        """The grid's wording for the orders it has, the selection's own for the one it adds."""
+        return f"sort.{option}" if option in SORT_OPTIONS else f"coll.sort.{option}"
+
     def _history_label(step: dict) -> str:
         """What a step did, in the person's language ("Added 3 photos", "Took out IMG_0012.jpg")."""
         lang, n, name = current_lang(), step["n"], step["detail"]
+        if step["kind"] == "sort":
+            return i18n.translate(lang, "coll.hist.sort", how=i18n.translate(lang, _sort_label_key(name)))
         if step["kind"] == "add":
             return i18n.translate(lang, "coll.hist.add_one") if n == 1 else i18n.translate(lang, "coll.hist.add", n=n)
         if step["kind"] == "remove":
@@ -1236,6 +1255,16 @@ def create_app(db_path: Path) -> Flask:
             selections.move(get_conn(), sid, int(image_id), -1 if request.form.get("dir") == "up" else 1)
         return redirect(url_for("selection_page", sid=sid) + f"#photo-{image_id}" if image_id.isdigit() else url_for("selection_page", sid=sid), 303)
 
+    @app.route("/selections/<int:sid>/sort", methods=["POST"])
+    def selection_sort(sid: int):
+        _selection_or_404(sid)
+        by = request.form.get("by", "")
+        try:
+            changed = selections.sort_order(get_conn(), sid, by)
+        except selections.SelectionError as err:
+            return _selection_error(err, 404 if err.code == "not_found" else 400)
+        return redirect(url_for("selection_page", sid=sid, sorted=by if changed else "same"), 303)
+
     @app.route("/selections/<int:sid>/export.csv")
     def selection_csv(sid: int):
         chosen = _selection_or_404(sid)
@@ -1261,11 +1290,39 @@ def create_app(db_path: Path) -> Flask:
         if request.remote_addr not in _LOOPBACK_ADDRS:
             abort(403)
         chosen = _selection_or_404(sid)
+        wants_json = request.accept_mimetypes.best == "application/json"  # the export dialog
         try:
             report = selections.copy_files(get_conn(), sid, request.form.get("dest", ""))
         except selections.SelectionError as err:
+            if wants_json:
+                what, action = _selection_error_texts(err)
+                return jsonify({"ok": False, "notices": [
+                    {"kind": "error", "what": what, "action": action, "detail": err.detail if err.code == "dest_failed" else None},
+                ]}), 404 if err.code == "not_found" else 400
             return _selection_error(err)
-        return render_template("selection_copied.html", sel=chosen, report=report)
+        notices = _copy_notices(report)
+        if wants_json:
+            return jsonify({"ok": True, "notices": notices})
+        return render_template("selection_copied.html", sel=chosen, notices=notices)
+
+    def _copy_notices(report: selections.CopyReport) -> list[dict]:
+        """What a copy did, as the notices the report page and the export dialog both show."""
+        lang = current_lang()
+
+        def notice(kind, what, action=None, detail=None):
+            return {"kind": kind, "what": what, "action": action, "detail": detail}
+
+        found = [notice("info", i18n.translate(lang, "coll.copy_summary", n=len(report.copied), dest=report.dest))]
+        if report.existing:
+            found.append(notice("warning", i18n.translate(lang, "coll.copy_existing", n=len(report.existing)),
+                                i18n.translate(lang, "coll.copy_existing_action")))
+        if report.missing:
+            found.append(notice("warning", i18n.translate(lang, "coll.copy_missing", n=len(report.missing)),
+                                i18n.translate(lang, "coll.copy_missing_action"), "\n".join(str(p) for p in report.missing)))
+        if report.failed:
+            found.append(notice("error", i18n.translate(lang, "coll.copy_failed", n=len(report.failed)),
+                                i18n.translate(lang, "coll.copy_failed_action"), "\n".join(f"{p}: {e}" for p, e in report.failed)))
+        return found
 
     # ---- removing and editing a photo (INV-2 as amended: see photoedit.py) ----
 
