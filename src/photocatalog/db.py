@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS selection_images (
     image_id     INTEGER NOT NULL REFERENCES images(id) ON DELETE CASCADE,
     position     INTEGER NOT NULL,
     added_at     TEXT NOT NULL,
+    arrival      INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (selection_id, image_id)
 );
 CREATE INDEX IF NOT EXISTS idx_selection_images_position ON selection_images(selection_id, position);
@@ -224,6 +225,23 @@ def _m6_selection_history(conn: sqlite3.Connection) -> None:
             conn.execute(statement)
 
 
+def _m7_selection_arrival(conn: sqlite3.Connection) -> None:
+    """`selection_images.arrival`: the order the photos came into the selection, 1..n, kept when they
+    are moved. Photos added together shared one `added_at`, so that could not tell them apart; for
+    selections that already exist the best that is known is the day, then the current order."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(selection_images)")}
+    if "arrival" not in columns:
+        conn.execute("ALTER TABLE selection_images ADD COLUMN arrival INTEGER NOT NULL DEFAULT 0")
+    for (selection_id,) in conn.execute("SELECT DISTINCT selection_id FROM selection_images").fetchall():
+        order = conn.execute(
+            "SELECT image_id FROM selection_images WHERE selection_id = ? ORDER BY added_at, position", (selection_id,)
+        ).fetchall()
+        conn.executemany(
+            "UPDATE selection_images SET arrival = ? WHERE selection_id = ? AND image_id = ?",
+            [(n, selection_id, row[0]) for n, row in enumerate(order, start=1)],
+        )
+
+
 # Ordered, append-only: entry N takes a catalog from version N-1 to N (PRAGMA user_version). Never
 # edit or reorder a shipped step; add a new one, and keep SCHEMA describing the newest shape.
 # Each step must be safe on a catalog that already has its change (older versions did not stamp).
@@ -234,6 +252,7 @@ MIGRATIONS = [
     _m4_burst_id,
     _m5_selections,
     _m6_selection_history,
+    _m7_selection_arrival,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 

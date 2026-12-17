@@ -80,19 +80,22 @@
         <input type="text" name="dest" required placeholder="/Users/…/Consegna">
       </label>
       <p class="muted">{{ t('coll.copy_hint') }}</p>
+      <p class="pick-row"><button type="button" id="copy-browse" hidden>{{ t('coll.pick_button') }}</button></p>
       <button type="submit" id="selection-copy-button">{{ t('coll.copy_button', n=sel.n) }}</button>
     </form>
   </details>
   <dialog id="export-dialog" class="export-dialog" aria-labelledby="export-title"
           data-busy="{{ t('coll.export_busy') }}" data-no-answer="{{ t('coll.export_no_answer') }}"
-          data-no-answer-action="{{ t('coll.export_no_answer_action') }}" data-details-label="{{ t('notice.details') }}">
+          data-no-answer-action="{{ t('coll.export_no_answer_action') }}" data-details-label="{{ t('notice.details') }}"
+          data-pick-url="{{ url_for('choose_folder') }}" data-cancel-pick-url="{{ url_for('cancel_choose_folder') }}" data-picking="{{ t('coll.pick_waiting') }}">
     <h2 id="export-title">{{ t('coll.export_title') }}</h2>
     <p class="muted">{{ t('coll.copy_help') }}</p>
     <div id="export-slot"></div>
     <p id="export-busy" class="muted" role="status" hidden></p>
     <div id="export-result" aria-live="polite"></div>
     <p class="export-links"><a href="{{ url_for('selection_csv', sid=sel.id) }}">{{ t('coll.export_csv_alt') }}</a></p>
-    <p class="form-actions"><button type="button" id="export-close">{{ t('coll.export_close') }}</button></p>
+    <p class="form-actions"><button type="button" id="export-close">{{ t('coll.export_close') }}</button>
+      <button type="button" id="export-close-picker" hidden>{{ t('coll.pick_close') }}</button></p>
   </dialog>
   <script src="{{ url_for('static', filename='selection_export.js') }}"></script>
   {% endif %}

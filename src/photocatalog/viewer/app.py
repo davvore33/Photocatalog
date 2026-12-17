@@ -17,7 +17,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse
 from werkzeug.datastructures import MultiDict
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_file, url_for
 
-from .. import bursts, config, db, filemods, logging_setup, photoedit, providers, selections, thumbnails
+from .. import bursts, config, db, filemods, folderpicker, logging_setup, photoedit, providers, selections, thumbnails
 from ..filemods import FileChangeError
 from . import i18n, jobs
 
@@ -1304,6 +1304,51 @@ def create_app(db_path: Path) -> Flask:
         if wants_json:
             return jsonify({"ok": True, "notices": notices})
         return render_template("selection_copied.html", sel=chosen, notices=notices)
+
+    @app.route("/choose-folder", methods=["POST"])
+    def choose_folder():
+        """Show the operating system's folder dialog on this machine and answer with the folder chosen.
+        It waits for the person, and only the browser on this machine may ask (the dialog opens on this
+        screen). `start` is where to open it: the folder in the page's box, or the one that holds it."""
+        if request.remote_addr not in _LOOPBACK_ADDRS:
+            abort(403)
+        lang = current_lang()
+        try:
+            chosen = folderpicker.choose_folder(i18n.translate(lang, "coll.pick_prompt"), _picker_start(request.form.get("start", "")))
+        except folderpicker.PickerBusy:
+            return jsonify({"ok": False, "busy": True, "notices": [{
+                "kind": "warning", "what": i18n.translate(lang, "coll.pick_busy"),
+                "action": i18n.translate(lang, "coll.pick_busy_action"), "detail": None,
+            }]}), 409
+        except folderpicker.PickerUnavailable:
+            return jsonify({"ok": False, "unavailable": True})  # the page keeps the box the path is typed in
+        if chosen is None:
+            return jsonify({"ok": False, "cancelled": True})
+        return jsonify({"ok": True, "path": chosen})
+
+    @app.route("/choose-folder/cancel", methods=["POST"])
+    def cancel_choose_folder():
+        """Close the folder dialog that is open on this machine (the page's window was told to close and the
+        dialog may be somewhere the keyboard does not reach)."""
+        if request.remote_addr not in _LOOPBACK_ADDRS:
+            abort(403)
+        return jsonify({"ok": True, "closed": folderpicker.cancel()})
+
+    def _picker_start(text: str) -> str:
+        """The folder to open the dialog in: the one typed if it exists, else the one that would hold it."""
+        text = text.strip()
+        if not text or len(text) > 4096:
+            return ""
+        path = Path(text).expanduser()
+        if not path.is_absolute():
+            return ""
+        for candidate in (path, path.parent):
+            try:
+                if candidate.is_dir():
+                    return str(candidate)
+            except OSError:
+                return ""
+        return ""
 
     def _copy_notices(report: selections.CopyReport) -> list[dict]:
         """What a copy did, as the notices the report page and the export dialog both show."""

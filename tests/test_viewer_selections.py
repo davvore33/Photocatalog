@@ -727,3 +727,111 @@ def test_a_disk_that_is_not_connected_is_named_in_the_error(cat, monkeypatch, la
     # and as a page, when the browser has no script
     page = client.post(f"/selections/{sid}/copy", data={"dest": str(tmp / "out")})
     assert page.status_code == 400 and source_text in text(page) and not (tmp / "out").exists()
+
+
+# ---- the system's folder dialog ---------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def picker(monkeypatch):
+    """Replace the system dialog: `picker.answer` is what it returns (or raises), `picker.calls` what it was asked."""
+    from photocatalog import folderpicker
+
+    class Fake:
+        answer = "/chosen/folder"
+        calls = []
+
+    def choose(prompt, start=""):
+        Fake.calls.append((prompt, start))
+        if isinstance(Fake.answer, Exception):
+            raise Fake.answer
+        return Fake.answer
+
+    Fake.calls = []
+    monkeypatch.setattr(folderpicker, "choose_folder", choose)
+    return Fake
+
+
+def test_choosing_a_folder_answers_with_the_path_chosen(cat, picker):
+    client, ids, tmp = cat
+    body = client.post("/choose-folder", data={"start": str(tmp)}, headers={"Accept": "application/json"}).get_json()
+    assert body == {"ok": True, "path": "/chosen/folder"}
+    prompt, start = picker.calls[0]
+    assert prompt == "Scegli la cartella dove copiare i file" and start == str(tmp)  # opened where the box pointed
+
+
+def test_the_dialog_opens_in_the_folder_that_holds_a_folder_that_is_not_there_yet(cat, picker):
+    client, ids, tmp = cat
+    client.post("/choose-folder", data={"start": str(tmp / "shots" / "not-yet")})
+    client.post("/choose-folder", data={"start": str(tmp / "no" / "such" / "tree")})
+    client.post("/choose-folder", data={"start": "relative/path"})
+    client.post("/choose-folder", data={})
+    assert [start for _, start in picker.calls] == [str(tmp / "shots"), "", "", ""]
+
+
+def test_closing_the_dialog_is_an_answer_not_an_error(cat, picker):
+    client, ids, _ = cat
+    picker.answer = None
+    resp = client.post("/choose-folder", data={})
+    assert resp.status_code == 200 and resp.get_json() == {"ok": False, "cancelled": True}
+
+
+def test_a_system_with_no_dialog_says_so_and_the_page_keeps_its_box(cat, picker):
+    from photocatalog import folderpicker
+    client, ids, _ = cat
+    picker.answer = folderpicker.PickerUnavailable("none")
+    assert client.post("/choose-folder", data={}).get_json() == {"ok": False, "unavailable": True}
+
+
+@pytest.mark.parametrize("lang,text", [("it", "finestra di scelta della cartella aperta"), ("en", "folder window is already open")])
+def test_a_second_dialog_while_one_is_open_is_told_so(cat, picker, lang, text):
+    from photocatalog import folderpicker
+    client, ids, _ = cat
+    client.set_cookie("lang", lang)
+    picker.answer = folderpicker.PickerBusy()
+    resp = client.post("/choose-folder", data={})
+    body = resp.get_json()
+    assert resp.status_code == 409 and body["busy"] is True
+    assert text in body["notices"][0]["what"] and body["notices"][0]["action"]
+
+
+def test_only_this_machine_s_browser_may_open_a_dialog_on_its_screen(cat, picker):
+    client, ids, _ = cat
+    resp = client.post("/choose-folder", data={}, environ_overrides={"REMOTE_ADDR": "10.0.0.7"})
+    assert resp.status_code == 403 and picker.calls == []
+    assert client.get("/choose-folder").status_code == 405  # and it is not something a link can do
+
+
+def test_a_foreign_origin_cannot_open_the_dialog_either(cat, picker):
+    client, ids, _ = cat
+    resp = client.post("/choose-folder", data={}, headers={"Origin": "http://evil.example"})
+    assert resp.status_code == 403 and picker.calls == []
+
+
+def test_the_window_has_what_the_script_needs_to_ask_for_a_folder(cat):
+    client, ids, _ = cat
+    sid = _filled(client, ids, count=2)
+    html = client.get(f"/selections/{sid}").get_data(as_text=True)
+    assert 'data-pick-url="/choose-folder"' in html and 'id="copy-browse"' in html and "data-picking=" in html
+    other = client.get(f"/selections/{sid}", environ_overrides={"REMOTE_ADDR": "10.0.0.7"}).get_data(as_text=True)
+    assert "copy-browse" not in other and "/choose-folder" not in other
+
+
+def test_the_window_can_close_the_system_dialog_that_has_the_keyboard_s_attention_elsewhere(cat, monkeypatch):
+    from photocatalog import folderpicker
+    client, ids, _ = cat
+    closed = []
+    monkeypatch.setattr(folderpicker, "cancel", lambda: closed.append(1) or True)
+    assert client.post("/choose-folder/cancel", data={}).get_json() == {"ok": True, "closed": True}
+    monkeypatch.setattr(folderpicker, "cancel", lambda: False)
+    assert client.post("/choose-folder/cancel", data={}).get_json() == {"ok": True, "closed": False}
+    assert client.post("/choose-folder/cancel", data={}, environ_overrides={"REMOTE_ADDR": "10.0.0.7"}).status_code == 403
+    assert client.post("/choose-folder/cancel", data={}, headers={"Origin": "http://evil.example"}).status_code == 403
+    assert client.get("/choose-folder/cancel").status_code == 405 and closed == [1]
+
+
+def test_the_window_has_the_way_to_close_the_system_dialog(cat):
+    client, ids, _ = cat
+    sid = _filled(client, ids, count=2)
+    html = client.get(f"/selections/{sid}").get_data(as_text=True)
+    assert 'data-cancel-pick-url="/choose-folder/cancel"' in html and 'id="export-close-picker"' in html

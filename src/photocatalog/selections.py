@@ -147,6 +147,9 @@ def _append(conn: sqlite3.Connection, selection_id: int, image_ids: list[int]) -
     ).fetchone()[0]
     added = already = 0
     now = _now()
+    arrival = conn.execute(
+        "SELECT COALESCE(MAX(arrival), 0) FROM selection_images WHERE selection_id = ?", (selection_id,)
+    ).fetchone()[0]
     for image_id in wanted:
         if image_id in present:
             already += 1
@@ -154,9 +157,10 @@ def _append(conn: sqlite3.Connection, selection_id: int, image_ids: list[int]) -
         if conn.execute("SELECT 1 FROM images WHERE id = ?", (image_id,)).fetchone() is None:
             continue
         last += 1
+        arrival += 1  # photos added together still arrive one after the other, in the order given
         conn.execute(
-            "INSERT INTO selection_images (selection_id, image_id, position, added_at) VALUES (?, ?, ?, ?)",
-            (selection_id, image_id, last, now),
+            "INSERT INTO selection_images (selection_id, image_id, position, added_at, arrival) VALUES (?, ?, ?, ?, ?)",
+            (selection_id, image_id, last, now, arrival),
         )
         added += 1
     return added, already
@@ -275,7 +279,7 @@ _SORT_KEYS = {  # criterion -> (expression, can be empty)
     "name": (db.NAME_SORT_EXPR, False),
     "size": ("images.file_size", False),
     "added": ("images.added_at", False),  # added to the catalog
-    "joined": ("selection_images.added_at", False),  # added to this selection: its own order of arrival
+    "joined": ("selection_images.arrival", False),  # added to this selection: its own order of arrival
 }
 
 
@@ -351,10 +355,14 @@ def _record_add(conn: sqlite3.Connection, selection_id: int, before: list[int], 
 
 def _restore(conn: sqlite3.Connection, selection_id: int, ids: list[int]) -> list[int]:
     """Make the selection exactly this list, in this order (photos no longer in the catalog dropped).
-    Photos that stay keep the day they were added. Returns the list as it is now."""
-    kept_days = dict(conn.execute(
-        "SELECT image_id, added_at FROM selection_images WHERE selection_id = ?", (selection_id,)
-    ).fetchall())
+    Photos that stay keep the day they were added and their place in the order of arrival; one that
+    had left and is put back counts as arriving now. Returns the list as it is now."""
+    kept = {
+        row[0]: (row[1], row[2]) for row in conn.execute(
+            "SELECT image_id, added_at, arrival FROM selection_images WHERE selection_id = ?", (selection_id,)
+        )
+    }
+    arrival = max((a for _, a in kept.values()), default=0)
     existing: set[int] = set()
     for start in range(0, len(ids), 500):
         chunk = ids[start:start + 500]
@@ -364,9 +372,16 @@ def _restore(conn: sqlite3.Connection, selection_id: int, ids: list[int]) -> lis
     final = [i for i in ids if i in existing]
     now = _now()
     conn.execute("DELETE FROM selection_images WHERE selection_id = ?", (selection_id,))
+    rows = []
+    for position, image_id in enumerate(final, 1):
+        if image_id in kept:
+            day, came = kept[image_id]
+        else:  # a photo that had left the selection and is put back arrives again, after the others
+            arrival += 1
+            day, came = now, arrival
+        rows.append((selection_id, image_id, position, day, came))
     conn.executemany(
-        "INSERT INTO selection_images (selection_id, image_id, position, added_at) VALUES (?, ?, ?, ?)",
-        [(selection_id, image_id, position, kept_days.get(image_id, now)) for position, image_id in enumerate(final, 1)],
+        "INSERT INTO selection_images (selection_id, image_id, position, added_at, arrival) VALUES (?, ?, ?, ?, ?)", rows
     )
     return final
 
@@ -487,7 +502,10 @@ def copy_files(conn: sqlite3.Connection, selection_id: int, dest: str | Path) ->
     # selection whose originals are all on a disk that is not connected makes no empty destination folder.
     if not folder.exists():
         root = _mount_root(folder)
-        if root is not None and not Path(root).exists():
+        # A folder that is itself named like a disk (`/mnt/export`) is just a folder to make, unless it is in
+        # /Volumes, where only the system makes folders: the disk is what is missing then.
+        inside = root is not None and (folder != root or folder.parts[1:2] == ("Volumes",))
+        if inside and not Path(root).exists():
             raise SelectionError("disk_unreachable", _disk_name(root))
     roots = [_mount_root(Path(r["path"])) for r in rows]
     gone = {root for root in roots if root is not None and not Path(root).exists()}

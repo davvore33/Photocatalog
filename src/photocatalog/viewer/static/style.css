@@ -924,6 +924,12 @@ body.wide { max-width: none; }
 }
 .export-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .export-dialog h2 { margin-top: 0; }
+.export-dialog .pick-row { margin: var(--space-2) 0; }
+.export-dialog .pick-row button {
+  min-height: var(--target); padding: 0.4rem 0.9rem; border-radius: var(--r-ctl);
+  border: 1px solid var(--border); background: var(--bg-card); color: var(--fg); font: inherit; cursor: pointer;
+}
+.export-dialog .pick-row button:hover { border-color: var(--accent); }
 .export-dialog .fsec, .export-dialog .manage-form { margin-top: var(--space-3); }
 .export-dialog .export-links { margin: var(--space-3) 0; }
 .export-dialog .form-actions button {

@@ -166,10 +166,10 @@ def test_a_catalog_made_before_selections_gets_the_tables(tmp_path):
     c.executescript("DROP TABLE selection_history; DROP TABLE selection_images; DROP TABLE selections; PRAGMA user_version = 4;")
     c.close()
     c = db.connect(path)
-    assert db.schema_version(c) == db.SCHEMA_VERSION == 6
+    assert db.schema_version(c) == db.SCHEMA_VERSION == 7
     sid = selections.create(c, "Nuova")
     assert selections.add(c, sid, [1]) == (1, 0)
-    assert any("pre-schema-6" in p.name for p in tmp_path.iterdir())  # a copy was made before the step (INV-3)
+    assert any("pre-schema-7" in p.name for p in tmp_path.iterdir())  # a copy was made before the step (INV-3)
     c.close()
 
 
@@ -182,11 +182,11 @@ def test_a_catalog_with_selections_but_no_history_gets_the_history_table(tmp_pat
     c.executescript("DROP TABLE selection_history; PRAGMA user_version = 5;")
     c.close()
     c = db.connect(path)
-    assert db.schema_version(c) == 6 and selections.member_ids(c, sid) == [pid]  # the list is untouched
+    assert db.schema_version(c) == 7 and selections.member_ids(c, sid) == [pid]  # the list is untouched
     assert selections.history(c, sid) == []  # the past before the table is not known
     selections.remove(c, sid, [pid])
     assert selections.undo(c, sid)["kind"] == "remove" and selections.member_ids(c, sid) == [pid]
-    assert any("pre-schema-6" in p.name for p in tmp_path.iterdir())
+    assert any("pre-schema-7" in p.name for p in tmp_path.iterdir())
     c.close()
 
 
@@ -653,16 +653,69 @@ def test_the_order_of_arrival_comes_back_after_moving_things_about(conn):
     sid = selections.create(conn, "S")
     selections.add(conn, sid, [ids[0]])
     selections.add(conn, sid, [ids[1], ids[2]])
-    conn.execute("UPDATE selection_images SET added_at = '2026-05-01T10:00:00' WHERE image_id = ?", (ids[0],))
-    conn.execute("UPDATE selection_images SET added_at = '2026-05-02T10:00:00' WHERE image_id IN (?, ?)", (ids[1], ids[2]))
-    conn.commit()
     selections.move(conn, sid, ids[2], -1)
     selections.move(conn, sid, ids[2], -1)
     assert selections.member_ids(conn, sid)[0] == ids[2]
     selections.sort_order(conn, sid, "joined-asc")
-    assert selections.member_ids(conn, sid)[0] == ids[0]  # the first that was added is first again
+    assert selections.member_ids(conn, sid) == [ids[0], ids[1], ids[2]]  # the first that was added is first again
     selections.sort_order(conn, sid, "joined-desc")
-    assert selections.member_ids(conn, sid)[-1] == ids[0]
+    assert selections.member_ids(conn, sid) == [ids[2], ids[1], ids[0]]
+
+
+def test_photos_added_in_one_go_arrive_in_the_order_given_not_all_at_once(conn):
+    """"Select all results" adds hundreds of photos at one instant: their order of arrival is still the
+    order they were given in, so it can be put back after they were sorted another way."""
+    ids = [_photo(conn, f"/p/{name}.jpg", file_size=n) for n, name in enumerate("mzakqbwd", start=1)]
+    sid = selections.create(conn, "S")
+    selections.add(conn, sid, ids)
+    selections.sort_order(conn, sid, "name-asc")
+    assert selections.member_ids(conn, sid) != ids
+    assert selections.sort_order(conn, sid, "joined-asc") is True
+    assert selections.member_ids(conn, sid) == ids
+    selections.add(conn, sid, [_photo(conn, "/p/late.jpg")])  # a later add arrives after all of those
+    selections.sort_order(conn, sid, "name-asc")
+    selections.sort_order(conn, sid, "joined-asc")
+    assert selections.member_ids(conn, sid)[:-1] == ids
+
+
+def test_a_photo_put_back_by_undo_keeps_the_arrival_of_the_ones_that_stayed(conn):
+    ids = _varied(conn)
+    sid = selections.create(conn, "S")
+    selections.add(conn, sid, ids)
+    selections.remove(conn, sid, [ids[1]])
+    assert selections.sort_order(conn, sid, "name-desc") is True  # a different order: a step of its own
+    selections.undo(conn, sid)  # the sort
+    selections.undo(conn, sid)  # the take-out: the photo is back, and arrives again, after the others
+    selections.sort_order(conn, sid, "joined-asc")
+    assert selections.member_ids(conn, sid) == [ids[0], ids[2], ids[3], ids[1]]
+
+
+def test_a_catalog_from_before_the_order_of_arrival_gets_it_from_the_day_and_the_order(tmp_path):
+    path = tmp_path / "v6.db"
+    c = db.connect(path)
+    ids = [_photo(c, f"/p/{i}.jpg") for i in range(4)]
+    sid = selections.create(c, "Old")
+    selections.add(c, sid, ids)
+    c.executescript(
+        "DROP TABLE selection_images;"
+        "CREATE TABLE selection_images (selection_id INTEGER NOT NULL REFERENCES selections(id) ON DELETE CASCADE,"
+        " image_id INTEGER NOT NULL REFERENCES images(id) ON DELETE CASCADE, position INTEGER NOT NULL,"
+        " added_at TEXT NOT NULL, PRIMARY KEY (selection_id, image_id));"
+        "PRAGMA user_version = 6;"
+    )
+    for position, (image_id, day) in enumerate([(ids[2], "2026-05-01"), (ids[0], "2026-05-02"), (ids[3], "2026-05-02"), (ids[1], "2026-04-30")], 1):
+        c.execute("INSERT INTO selection_images VALUES (?, ?, ?, ?)", (sid, image_id, position, day))
+    c.commit()
+    c.close()
+    c = db.connect(path)
+    assert db.schema_version(c) == 7
+    assert any("pre-schema-7" in p.name for p in tmp_path.iterdir())
+    came = dict(c.execute("SELECT image_id, arrival FROM selection_images WHERE selection_id = ?", (sid,)).fetchall())
+    assert came == {ids[1]: 1, ids[2]: 2, ids[0]: 3, ids[3]: 4}  # by day, then by place in the list
+    assert selections.member_ids(c, sid) == [ids[2], ids[0], ids[3], ids[1]]  # the list itself is untouched
+    selections.add(c, sid, [_photo(c, "/p/new.jpg")])
+    assert c.execute("SELECT MAX(arrival) FROM selection_images WHERE selection_id = ?", (sid,)).fetchone()[0] == 5
+    c.close()
 
 
 def test_sorting_refuses_an_unknown_order_and_a_missing_selection(conn):
@@ -731,3 +784,17 @@ def test_only_some_originals_on_a_disk_that_is_not_connected_still_copies_the_re
     _gone_disk(monkeypatch, tmp_path, "NAS")
     report = selections.copy_files(conn, sid, tmp_path / "out")
     assert len(report.copied) == 2 and report.missing == [tmp_path / "NAS" / "lost.jpg"]
+
+
+def test_a_new_folder_named_like_a_disk_is_made_not_taken_for_a_disk_that_is_missing(conn, photos, tmp_path, monkeypatch):
+    """`/mnt/export` is a folder to make on Linux, however much it looks like a mount point."""
+    sid = _selection_of(conn, photos, [0])
+    mnt = tmp_path / "mnt"
+    mnt.mkdir()
+    real = selections._mount_root
+    monkeypatch.setattr(selections, "_mount_root", lambda p: type(p)(mnt / p.relative_to(mnt).parts[0]) if str(p).startswith(str(mnt)) else real(p))
+    report = selections.copy_files(conn, sid, mnt / "export")  # the folder itself is the "root": made as usual
+    assert len(report.copied) == 1 and (mnt / "export" / "01_IMG_1.jpg").exists()
+    with pytest.raises(SelectionError) as err:  # but a folder INSIDE a disk that is not there is still the disk
+        selections.copy_files(conn, sid, mnt / "gone" / "job")
+    assert err.value.code == "disk_unreachable" and err.value.detail == "gone"
