@@ -6,9 +6,12 @@
 <p class="muted"><span id="selection-count" aria-live="polite">{{ t('coll.count_one') if sel.n == 1 else t('coll.count_many', n=sel.n) }}</span>{% if sel.note %} · {{ sel.note }}{% endif %}</p>
 
 <div class="manage-links">
-  {% if rows %}<a class="button" href="{{ url_for('selection_csv', sid=sel.id) }}">{{ t('coll.export_csv') }}</a>{% endif %}
+  {% if rows and local %}<button type="button" class="button" id="export-open" aria-haspopup="dialog" hidden>{{ t('coll.export') }}</button>{% endif %}
+  {% if rows %}<a class="button" id="csv-link" href="{{ url_for('selection_csv', sid=sel.id) }}">{{ t('coll.export_csv') }}</a>{% endif %}
   <a class="button" href="{{ url_for('selection_delete', sid=sel.id) }}">{{ t('coll.delete') }}</a>
 </div>
+
+{% if sorted_note %}<div class="notice notice-info" id="sorted-note" role="status"><p class="notice-what">{{ sorted_note }}</p></div>{% endif %}
 
 <div class="notice notice-info" id="history-message" role="status" hidden><p class="notice-what"></p></div>
 <p class="sr-only" id="history-status" role="status" data-undid="{{ t('coll.undid', what='{what}') }}" data-redid="{{ t('coll.redid', what='{what}') }}"></p>
@@ -40,6 +43,17 @@
   </details>
 </div>
 
+{% if rows %}
+<form method="post" action="{{ url_for('selection_sort', sid=sel.id) }}" class="sort-form">
+  <label for="sort-by">{{ t('coll.sort_label') }}</label>
+  <select id="sort-by" name="by" aria-describedby="sort-help">
+    {% for value, label in sort_menu %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+  </select>
+  <button type="submit">{{ t('coll.sort_button') }}</button>
+  <span class="muted" id="sort-help">{{ t('coll.sort_help') }}</span>
+</form>
+{% endif %}
+
 <details class="fsec">
   <summary>{{ t('coll.details') }}</summary>
   <form method="post" action="{{ url_for('selection_update', sid=sel.id) }}" class="manage-form">
@@ -57,18 +71,34 @@
 
 {% if rows %}
   {% if local %}
-  <details class="fsec">
+  <details class="fsec" id="copy-details">
     <summary>{{ t('coll.copy_heading') }}</summary>
     <p class="muted">{{ t('coll.copy_help') }}</p>
-    <form method="post" action="{{ url_for('selection_copy', sid=sel.id) }}" class="manage-form">
+    <form method="post" action="{{ url_for('selection_copy', sid=sel.id) }}" class="manage-form" id="copy-form">
       <label class="field">
         <span class="field-label">{{ t('coll.copy_folder_label') }}</span>
         <input type="text" name="dest" required placeholder="/Users/…/Consegna">
       </label>
       <p class="muted">{{ t('coll.copy_hint') }}</p>
+      <p class="pick-row"><button type="button" id="copy-browse" hidden>{{ t('coll.pick_button') }}</button></p>
       <button type="submit" id="selection-copy-button">{{ t('coll.copy_button', n=sel.n) }}</button>
     </form>
   </details>
+  <dialog id="export-dialog" class="export-dialog" aria-labelledby="export-title"
+          data-busy="{{ t('coll.export_busy') }}" data-no-answer="{{ t('coll.export_no_answer') }}"
+          data-no-answer-action="{{ t('coll.export_no_answer_action') }}"
+          data-refused="{{ t('coll.export_refused') }}" data-refused-action="{{ t('coll.export_refused_action') }}" data-details-label="{{ t('notice.details') }}"
+          data-pick-url="{{ url_for('choose_folder') }}" data-cancel-pick-url="{{ url_for('cancel_choose_folder') }}" data-picking="{{ t('coll.pick_waiting') }}">
+    <h2 id="export-title">{{ t('coll.export_title') }}</h2>
+    <p class="muted">{{ t('coll.copy_help') }}</p>
+    <div id="export-slot"></div>
+    <p id="export-busy" class="muted" role="status" hidden></p>
+    <div id="export-result" aria-live="polite"></div>
+    <p class="export-links"><a href="{{ url_for('selection_csv', sid=sel.id) }}">{{ t('coll.export_csv_alt') }}</a></p>
+    <p class="form-actions"><button type="button" id="export-close">{{ t('coll.export_close') }}</button>
+      <button type="button" id="export-close-picker" hidden>{{ t('coll.pick_close') }}</button></p>
+  </dialog>
+  <script src="{{ url_for('static', filename='selection_export.js') }}"></script>
   {% endif %}
 
   <div class="grid" id="selection-grid" data-count-one="{{ t('coll.count_one') }}" data-count-many="{{ t('coll.count_many', n='{n}') }}"{% if local %} data-copy-button="{{ t('coll.copy_button', n='{n}') }}"{% endif %}>

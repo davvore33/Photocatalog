@@ -619,3 +619,249 @@ def test_one_photo_taken_out_without_a_readable_name_is_not_called_photos(cat):
     assert "Tolta 1 foto" in text(client.get(f"/selections/{sid}")) and "Tolte 1 foto" not in text(client.get(f"/selections/{sid}"))
     client.set_cookie("lang", "en")
     assert "Took out 1 photo" in text(client.get(f"/selections/{sid}")) and "1 photos" not in text(client.get(f"/selections/{sid}"))
+
+
+# ---- "Sort by" and the export window ------------------------------------------------------------------------------
+
+
+def test_the_page_offers_a_sort_menu_and_an_export_window(cat):
+    client, ids, _ = cat
+    sid = _filled(client, ids, count=3)
+    html = client.get(f"/selections/{sid}").get_data(as_text=True)
+    assert 'action="/selections/%d/sort"' % sid in html and 'name="by"' in html
+    for option in selections.SORT_OPTIONS:
+        assert f'value="{option}"' in html
+    assert "Ordine di aggiunta alla selezione" in unescape(html)
+    # the window, and the script that fills it, are there for this machine's browser; the plain
+    # CSV link and the "Copy" section stay for a browser that has no script
+    assert 'id="export-dialog"' in html and 'id="export-open"' in html and "selection_export.js" in html
+    assert 'id="csv-link"' in html and 'id="copy-details"' in html and 'id="copy-form"' in html
+    other = client.get(f"/selections/{sid}", environ_overrides={"REMOTE_ADDR": "10.0.0.7"}).get_data(as_text=True)
+    assert 'id="export-dialog"' not in other and 'id="export-open"' not in other and 'id="csv-link"' in other
+
+
+def test_sorting_reorders_says_so_and_can_be_undone(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, [ids[2], ids[0], ids[1]], count=3)
+    resp = client.post(f"/selections/{sid}/sort", data={"by": "date-asc"})
+    assert resp.status_code == 303 and resp.headers["Location"].endswith(f"/selections/{sid}?sorted=date-asc")
+    assert _members(tmp, sid) == [ids[0], ids[1], ids[2]]
+    page = text(client.get(resp.headers["Location"]))
+    assert "Selezione ordinata: Data di scatto, dalla più vecchia" in page
+    assert "Ordinata: Data di scatto, dalla più vecchia" in page  # the history says it too
+    client.post(f"/selections/{sid}/undo")
+    assert _members(tmp, sid) == [ids[2], ids[0], ids[1]]  # the hand-made order is back
+
+
+def test_sorting_what_is_already_sorted_says_nothing_changed(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, ids, count=3)  # added in date order already
+    resp = client.post(f"/selections/{sid}/sort", data={"by": "date-asc"})
+    assert resp.headers["Location"].endswith("?sorted=same")
+    assert "già in questo ordine" in text(client.get(resp.headers["Location"]))
+    assert "Ordinata" not in text(client.get(f"/selections/{sid}"))  # no step was recorded
+
+
+def test_sorting_by_a_made_up_order_is_refused(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, ids, count=3)
+    before = _members(tmp, sid)
+    assert client.post(f"/selections/{sid}/sort", data={"by": "rating-asc"}).status_code == 400
+    assert client.post(f"/selections/{sid}/sort", data={}).status_code == 400
+    assert client.post("/selections/999/sort", data={"by": "date-asc"}).status_code == 404
+    assert _members(tmp, sid) == before
+
+
+def test_a_made_up_sorted_parameter_shows_no_notice(cat):
+    client, ids, _ = cat
+    sid = _filled(client, ids, count=2)
+    page = text(client.get(f"/selections/{sid}?sorted=<script>"))
+    assert "Selezione ordinata" not in page and "già in questo ordine" not in page
+    assert "sorted=<" not in page  # the value is only ever used if it is one of the orders (the language links encode it)
+
+
+def test_the_export_window_gets_json_it_can_show(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, [ids[4], ids[1]], count=2)
+    resp = client.post(f"/selections/{sid}/copy", data={"dest": str(tmp / "consegna")}, headers={"Accept": "application/json"})
+    body = resp.get_json()
+    assert resp.status_code == 200 and body["ok"] is True
+    assert "Copiati 2 file" in body["notices"][0]["what"] and body["notices"][0]["kind"] == "info"
+    assert sorted(p.name for p in (tmp / "consegna").iterdir()) == ["01_IMG_4.jpg", "02_IMG_1.jpg"]
+    again = client.post(f"/selections/{sid}/copy", data={"dest": str(tmp / "consegna")}, headers={"Accept": "application/json"}).get_json()
+    assert [n["kind"] for n in again["notices"]] == ["info", "warning"] and "c'erano già" in again["notices"][1]["what"]
+
+
+def test_the_export_window_is_told_why_a_destination_does_not_work(cat):
+    client, ids, tmp = cat
+    sid = _filled(client, ids, count=1)
+    resp = client.post(f"/selections/{sid}/copy", data={"dest": "relative/out"}, headers={"Accept": "application/json"})
+    body = resp.get_json()
+    assert resp.status_code == 400 and body["ok"] is False
+    assert body["notices"][0]["kind"] == "error" and "percorso completo" in body["notices"][0]["what"] and body["notices"][0]["action"]
+
+
+@pytest.mark.parametrize("lang,disk_text,source_text", [
+    ("it", "«Consegna» non è collegato", "Gli originali sono su «NAS», che non è collegato"),
+    ("en", "“Consegna” is not connected", "The originals are on “NAS”, which is not connected"),
+])
+def test_a_disk_that_is_not_connected_is_named_in_the_error(cat, monkeypatch, lang, disk_text, source_text):
+    client, ids, tmp = cat
+    client.set_cookie("lang", lang)
+    real = selections._mount_root
+    gone = {str(tmp / "Consegna"): tmp / "Consegna", str(tmp / "shots"): tmp / "NAS"}  # the photos' folder plays the NAS
+
+    def fake(path):
+        for prefix, root in gone.items():
+            if str(path).startswith(prefix):
+                return type(path)(root)
+        return real(path)
+
+    monkeypatch.setattr(selections, "_mount_root", fake)
+    sid = _filled(client, ids, count=2)
+    # the destination is on a disk that is not there (the originals are on another that is not either:
+    # the destination is checked first)
+    body = client.post(f"/selections/{sid}/copy", data={"dest": str(tmp / "Consegna" / "job")}, headers={"Accept": "application/json"}).get_json()
+    assert body["ok"] is False and disk_text in body["notices"][0]["what"]
+    assert not (tmp / "Consegna").exists()
+    # and as a page, when the browser has no script
+    page = client.post(f"/selections/{sid}/copy", data={"dest": str(tmp / "out")})
+    assert page.status_code == 400 and source_text in text(page) and not (tmp / "out").exists()
+
+
+# ---- the system's folder dialog ---------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def picker(monkeypatch):
+    """Replace the system dialog: `picker.answer` is what it returns (or raises), `picker.calls` what it was asked."""
+    from photocatalog import folderpicker
+
+    class Fake:
+        answer = "/chosen/folder"
+        calls = []
+
+    def choose(prompt, start=""):
+        Fake.calls.append((prompt, start))
+        if isinstance(Fake.answer, Exception):
+            raise Fake.answer
+        return Fake.answer
+
+    Fake.calls = []
+    monkeypatch.setattr(folderpicker, "choose_folder", choose)
+    return Fake
+
+
+def test_choosing_a_folder_answers_with_the_path_chosen(cat, picker):
+    client, ids, tmp = cat
+    body = client.post("/choose-folder", data={"start": str(tmp)}, headers={"Accept": "application/json"}).get_json()
+    assert body == {"ok": True, "path": "/chosen/folder"}
+    prompt, start = picker.calls[0]
+    assert prompt == "Scegli la cartella dove copiare i file" and start == str(tmp)  # opened where the box pointed
+
+
+def test_the_dialog_opens_in_the_folder_that_holds_a_folder_that_is_not_there_yet(cat, picker):
+    client, ids, tmp = cat
+    client.post("/choose-folder", data={"start": str(tmp / "shots" / "not-yet")})
+    client.post("/choose-folder", data={"start": str(tmp / "no" / "such" / "tree")})
+    client.post("/choose-folder", data={"start": "relative/path"})
+    client.post("/choose-folder", data={})
+    assert [start for _, start in picker.calls] == [str(tmp / "shots"), "", "", ""]
+
+
+def test_closing_the_dialog_is_an_answer_not_an_error(cat, picker):
+    client, ids, _ = cat
+    picker.answer = None
+    resp = client.post("/choose-folder", data={})
+    assert resp.status_code == 200 and resp.get_json() == {"ok": False, "cancelled": True}
+
+
+def test_a_system_with_no_dialog_says_so_and_the_page_keeps_its_box(cat, picker):
+    from photocatalog import folderpicker
+    client, ids, _ = cat
+    picker.answer = folderpicker.PickerUnavailable("none")
+    assert client.post("/choose-folder", data={}).get_json() == {"ok": False, "unavailable": True}
+
+
+@pytest.mark.parametrize("lang,text", [("it", "finestra di scelta della cartella aperta"), ("en", "folder window is already open")])
+def test_a_second_dialog_while_one_is_open_is_told_so(cat, picker, lang, text):
+    from photocatalog import folderpicker
+    client, ids, _ = cat
+    client.set_cookie("lang", lang)
+    picker.answer = folderpicker.PickerBusy()
+    resp = client.post("/choose-folder", data={})
+    body = resp.get_json()
+    assert resp.status_code == 409 and body["busy"] is True
+    assert text in body["notices"][0]["what"] and body["notices"][0]["action"]
+
+
+def test_only_this_machine_s_browser_may_open_a_dialog_on_its_screen(cat, picker):
+    client, ids, _ = cat
+    resp = client.post("/choose-folder", data={}, environ_overrides={"REMOTE_ADDR": "10.0.0.7"})
+    assert resp.status_code == 403 and picker.calls == []
+    assert client.get("/choose-folder").status_code == 405  # and it is not something a link can do
+
+
+def test_a_foreign_origin_cannot_open_the_dialog_either(cat, picker):
+    client, ids, _ = cat
+    resp = client.post("/choose-folder", data={}, headers={"Origin": "http://evil.example"})
+    assert resp.status_code == 403 and picker.calls == []
+
+
+def test_the_window_has_what_the_script_needs_to_ask_for_a_folder(cat):
+    client, ids, _ = cat
+    sid = _filled(client, ids, count=2)
+    html = client.get(f"/selections/{sid}").get_data(as_text=True)
+    assert 'data-pick-url="/choose-folder"' in html and 'id="copy-browse"' in html and "data-picking=" in html
+    other = client.get(f"/selections/{sid}", environ_overrides={"REMOTE_ADDR": "10.0.0.7"}).get_data(as_text=True)
+    assert "copy-browse" not in other and "/choose-folder" not in other
+
+
+def test_the_window_can_close_the_system_dialog_that_has_the_keyboard_s_attention_elsewhere(cat, monkeypatch):
+    from photocatalog import folderpicker
+    client, ids, _ = cat
+    closed = []
+    monkeypatch.setattr(folderpicker, "cancel", lambda: closed.append(1) or True)
+    assert client.post("/choose-folder/cancel", data={}).get_json() == {"ok": True, "closed": True}
+    monkeypatch.setattr(folderpicker, "cancel", lambda: False)
+    assert client.post("/choose-folder/cancel", data={}).get_json() == {"ok": True, "closed": False}
+    assert client.post("/choose-folder/cancel", data={}, environ_overrides={"REMOTE_ADDR": "10.0.0.7"}).status_code == 403
+    assert client.post("/choose-folder/cancel", data={}, headers={"Origin": "http://evil.example"}).status_code == 403
+    assert client.get("/choose-folder/cancel").status_code == 405 and closed == [1]
+
+
+def test_the_window_has_the_way_to_close_the_system_dialog(cat):
+    client, ids, _ = cat
+    sid = _filled(client, ids, count=2)
+    html = client.get(f"/selections/{sid}").get_data(as_text=True)
+    assert 'data-cancel-pick-url="/choose-folder/cancel"' in html and 'id="export-close-picker"' in html
+
+
+# ---- the minor fixes of the review of the export window ---------------------------------------------------
+
+def _with_photos(client, ids):
+    sid = _make(client)
+    client.post("/selections/add", data={"ids": ",".join(str(i) for i in ids), "selection": str(sid)})
+    return sid
+
+
+def test_the_export_window_tells_a_refusal_from_no_answer(cat):
+    """A reply that is not JSON with a 4xx status says nothing was copied; no answer keeps the old text."""
+    client, ids, _ = cat
+    sid = _with_photos(client, ids)
+    page = text(client.get(f"/selections/{sid}"))
+    assert 'data-refused="' in page and 'data-refused-action="' in page and 'data-no-answer="' in page
+    js = text(client.get("/static/selection_export.js"))
+    assert "error.status" in js and "dialog.dataset.refused" in js
+    for lang in ("it", "en"):
+        assert i18n.translate(lang, "coll.export_refused") != "coll.export_refused"
+        assert i18n.translate(lang, "coll.export_refused_action") != "coll.export_refused_action"
+
+
+def test_the_notice_after_sort_goes_away_with_the_next_change(cat):
+    client, ids, _ = cat
+    sid = _with_photos(client, ids)
+    page = text(client.get(f"/selections/{sid}?sorted=name-desc"))
+    assert 'id="sorted-note"' in page
+    js = text(client.get("/static/selection_page.js"))
+    assert "forgetSortNotice" in js and "history.replaceState" in js

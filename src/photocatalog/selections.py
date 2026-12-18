@@ -13,9 +13,9 @@ import shutil
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePath
 
-from . import config
+from . import config, db
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +147,9 @@ def _append(conn: sqlite3.Connection, selection_id: int, image_ids: list[int]) -
     ).fetchone()[0]
     added = already = 0
     now = _now()
+    arrival = conn.execute(
+        "SELECT COALESCE(MAX(arrival), 0) FROM selection_images WHERE selection_id = ?", (selection_id,)
+    ).fetchone()[0]
     for image_id in wanted:
         if image_id in present:
             already += 1
@@ -154,9 +157,10 @@ def _append(conn: sqlite3.Connection, selection_id: int, image_ids: list[int]) -
         if conn.execute("SELECT 1 FROM images WHERE id = ?", (image_id,)).fetchone() is None:
             continue
         last += 1
+        arrival += 1  # photos added together still arrive one after the other, in the order given
         conn.execute(
-            "INSERT INTO selection_images (selection_id, image_id, position, added_at) VALUES (?, ?, ?, ?)",
-            (selection_id, image_id, last, now),
+            "INSERT INTO selection_images (selection_id, image_id, position, added_at, arrival) VALUES (?, ?, ?, ?, ?)",
+            (selection_id, image_id, last, now, arrival),
         )
         added += 1
     return added, already
@@ -260,6 +264,57 @@ def move(conn: sqlite3.Connection, selection_id: int, image_id: int, delta: int)
     return True
 
 
+# ---- sorting the whole list --------------------------------------------------------------------------------------
+#
+# "Sort by" rewrites the stored order, so the numbers of the copied files and the CSV follow it. It is one
+# step of the history, so Undo puts the hand-made order back. The photos with no value (no date taken) go
+# last in both directions, like in the grid; equal values keep the order they already had.
+
+SORT_OPTIONS = (
+    "date-asc", "date-desc", "name-asc", "name-desc", "size-desc", "size-asc",
+    "added-asc", "added-desc", "joined-asc", "joined-desc",
+)
+_SORT_KEYS = {  # criterion -> (expression, can be empty)
+    "date": ("images.exif_datetime_original", True),
+    "name": (db.NAME_SORT_EXPR, False),
+    "size": ("images.file_size", False),
+    "added": ("images.added_at", False),  # added to the catalog
+    "joined": ("selection_images.arrival", False),  # added to this selection: its own order of arrival
+}
+
+
+def sort_order(conn: sqlite3.Connection, selection_id: int, by: str) -> bool:
+    """Put the selection in the order `by` (one of `SORT_OPTIONS`). False, and nothing recorded, if it was
+    already in that order."""
+    if by not in SORT_OPTIONS:
+        raise SelectionError("bad_request")
+    criterion, _, direction = by.partition("-")
+    expr, nullable = _SORT_KEYS[criterion]
+    terms = ([f"({expr} IS NULL)"] if nullable else []) + [f"{expr} {direction.upper()}", "selection_images.position ASC"]
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if get(conn, selection_id) is None:
+            raise SelectionError("not_found")
+        before = member_ids(conn, selection_id)  # read after the write lock, like move()
+        after = [r[0] for r in conn.execute(
+            "SELECT selection_images.image_id FROM selection_images JOIN images ON images.id = selection_images.image_id "
+            f"WHERE selection_images.selection_id = ? ORDER BY {', '.join(terms)}", (selection_id,),
+        )]
+        if after == before:
+            conn.rollback()
+            return False
+        conn.executemany(
+            "UPDATE selection_images SET position = ? WHERE selection_id = ? AND image_id = ?",
+            [(position, selection_id, image_id) for position, image_id in enumerate(after, start=1)],
+        )
+        _record(conn, selection_id, "sort", before, after, len(after), detail=by)
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
+    return True
+
+
 # ---- undo and redo ---------------------------------------------------------------------------------------------
 #
 # Every change to the *list* (photos added, taken out, moved) is written down with the order before and
@@ -300,10 +355,14 @@ def _record_add(conn: sqlite3.Connection, selection_id: int, before: list[int], 
 
 def _restore(conn: sqlite3.Connection, selection_id: int, ids: list[int]) -> list[int]:
     """Make the selection exactly this list, in this order (photos no longer in the catalog dropped).
-    Photos that stay keep the day they were added. Returns the list as it is now."""
-    kept_days = dict(conn.execute(
-        "SELECT image_id, added_at FROM selection_images WHERE selection_id = ?", (selection_id,)
-    ).fetchall())
+    Photos that stay keep the day they were added and their place in the order of arrival; one that
+    had left and is put back counts as arriving now. Returns the list as it is now."""
+    kept = {
+        row[0]: (row[1], row[2]) for row in conn.execute(
+            "SELECT image_id, added_at, arrival FROM selection_images WHERE selection_id = ?", (selection_id,)
+        )
+    }
+    arrival = max((a for _, a in kept.values()), default=0)
     existing: set[int] = set()
     for start in range(0, len(ids), 500):
         chunk = ids[start:start + 500]
@@ -313,9 +372,16 @@ def _restore(conn: sqlite3.Connection, selection_id: int, ids: list[int]) -> lis
     final = [i for i in ids if i in existing]
     now = _now()
     conn.execute("DELETE FROM selection_images WHERE selection_id = ?", (selection_id,))
+    rows = []
+    for position, image_id in enumerate(final, 1):
+        if image_id in kept:
+            day, came = kept[image_id]
+        else:  # a photo that had left the selection and is put back arrives again, after the others
+            arrival += 1
+            day, came = now, arrival
+        rows.append((selection_id, image_id, position, day, came))
     conn.executemany(
-        "INSERT INTO selection_images (selection_id, image_id, position, added_at) VALUES (?, ?, ?, ?)",
-        [(selection_id, image_id, position, kept_days.get(image_id, now)) for position, image_id in enumerate(final, 1)],
+        "INSERT INTO selection_images (selection_id, image_id, position, added_at, arrival) VALUES (?, ?, ?, ?, ?)", rows
     )
     return final
 
@@ -398,6 +464,27 @@ class CopyReport:
     failed: list[tuple[Path, str]] = field(default_factory=list)
 
 
+def _mount_root(path: PurePath) -> PurePath | None:
+    """The folder a disk or a share appears as, if the path is on one (a connected disk is a folder
+    here: `/Volumes/NAS`, `/mnt/disk`, `/media/user/disk`, a drive letter or `\\\\nas\\share` on Windows),
+    else None. When that folder is not there the disk is not connected, which is a more useful thing
+    to say than "the folder does not exist"."""
+    parts = path.parts
+    if path.drive:  # a drive letter or a network share on Windows
+        return type(path)(path.anchor)
+    if len(parts) >= 3 and parts[0] == "/" and parts[1] in ("Volumes", "mnt"):
+        return type(path)(*parts[:3])
+    if len(parts) >= 4 and parts[0] == "/" and parts[1] == "media":
+        return type(path)(*parts[:4])
+    if len(parts) >= 5 and parts[0] == "/" and parts[1:3] == ("run", "media"):
+        return type(path)(*parts[:5])
+    return None
+
+
+def _disk_name(root: PurePath) -> str:
+    return root.name or str(root)
+
+
 def copy_files(conn: sqlite3.Connection, selection_id: int, dest: str | Path) -> CopyReport:
     """Copy the originals of a selection into a folder, numbered in the selection's order
     (`01_name.jpg`), so the folder sorts the way the edit reads. The originals are only read. A
@@ -410,6 +497,21 @@ def copy_files(conn: sqlite3.Connection, selection_id: int, dest: str | Path) ->
         raise SelectionError("dest_relative")
     if folder.exists() and not folder.is_dir():
         raise SelectionError("dest_not_folder")
+    rows = members(conn, selection_id)
+    # Before anything is written: a disk that is not connected is told as such, not as a missing folder, and a
+    # selection whose originals are all on a disk that is not connected makes no empty destination folder.
+    if not folder.exists():
+        root = _mount_root(folder)
+        # A folder that is itself named like a disk (`/mnt/export`) is just a folder to make, unless it is in
+        # /Volumes, where only the system makes folders: the disk is what is missing then.
+        inside = root is not None and (folder != root or folder.parts[1:2] == ("Volumes",))
+        if inside and not Path(root).exists():
+            raise SelectionError("disk_unreachable", _disk_name(root))
+    roots = [_mount_root(Path(r["path"])) for r in rows]
+    # One look at each disk, not one per photo: on a share that has stopped answering every look can wait.
+    gone = {root for root in {r for r in roots if r is not None} if not Path(root).exists()}
+    if rows and gone and all(root in gone for root in roots):
+        raise SelectionError("source_unreachable", ", ".join(sorted(_disk_name(g) for g in gone)))
     if not folder.exists():
         if not folder.parent.is_dir():
             raise SelectionError("dest_parent_missing")  # only the last folder is created, never a whole tree
@@ -417,7 +519,6 @@ def copy_files(conn: sqlite3.Connection, selection_id: int, dest: str | Path) ->
             folder.mkdir()
         except OSError as exc:
             raise SelectionError("dest_failed", str(exc)) from exc
-    rows = members(conn, selection_id)
     width = max(2, len(str(len(rows))))
     report = CopyReport(dest=folder)
     for row in rows:
