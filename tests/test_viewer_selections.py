@@ -835,3 +835,33 @@ def test_the_window_has_the_way_to_close_the_system_dialog(cat):
     sid = _filled(client, ids, count=2)
     html = client.get(f"/selections/{sid}").get_data(as_text=True)
     assert 'data-cancel-pick-url="/choose-folder/cancel"' in html and 'id="export-close-picker"' in html
+
+
+# ---- the minor fixes of the review of the export window ---------------------------------------------------
+
+def _with_photos(client, ids):
+    sid = _make(client)
+    client.post("/selections/add", data={"ids": ",".join(str(i) for i in ids), "selection": str(sid)})
+    return sid
+
+
+def test_the_export_window_tells_a_refusal_from_no_answer(cat):
+    """A reply that is not JSON with a 4xx status says nothing was copied; no answer keeps the old text."""
+    client, ids, _ = cat
+    sid = _with_photos(client, ids)
+    page = text(client.get(f"/selections/{sid}"))
+    assert 'data-refused="' in page and 'data-refused-action="' in page and 'data-no-answer="' in page
+    js = text(client.get("/static/selection_export.js"))
+    assert "error.status" in js and "dialog.dataset.refused" in js
+    for lang in ("it", "en"):
+        assert i18n.translate(lang, "coll.export_refused") != "coll.export_refused"
+        assert i18n.translate(lang, "coll.export_refused_action") != "coll.export_refused_action"
+
+
+def test_the_notice_after_sort_goes_away_with_the_next_change(cat):
+    client, ids, _ = cat
+    sid = _with_photos(client, ids)
+    page = text(client.get(f"/selections/{sid}?sorted=name-desc"))
+    assert 'id="sorted-note"' in page
+    js = text(client.get("/static/selection_page.js"))
+    assert "forgetSortNotice" in js and "history.replaceState" in js

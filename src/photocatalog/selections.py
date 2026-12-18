@@ -508,7 +508,8 @@ def copy_files(conn: sqlite3.Connection, selection_id: int, dest: str | Path) ->
         if inside and not Path(root).exists():
             raise SelectionError("disk_unreachable", _disk_name(root))
     roots = [_mount_root(Path(r["path"])) for r in rows]
-    gone = {root for root in roots if root is not None and not Path(root).exists()}
+    # One look at each disk, not one per photo: on a share that has stopped answering every look can wait.
+    gone = {root for root in {r for r in roots if r is not None} if not Path(root).exists()}
     if rows and gone and all(root in gone for root in roots):
         raise SelectionError("source_unreachable", ", ".join(sorted(_disk_name(g) for g in gone)))
     if not folder.exists():

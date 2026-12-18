@@ -160,7 +160,16 @@
     close.disabled = true;
     setBusy(true, dialog.dataset.busy);
     fetch(form.action, { method: 'POST', body, headers: { Accept: 'application/json' } })
-      .then((response) => response.json())
+      .then((response) => {
+        // A reply that is not JSON came from the server or a proxy, not from the copy: remember its status
+        // to tell "refused, nothing copied" (4xx) from "failed, look in the folder" (5xx).
+        if ((response.headers.get('content-type') || '').indexOf('application/json') === -1) {
+          const error = new Error('not json');
+          error.status = response.status;
+          throw error;
+        }
+        return response.json();
+      })
       .then((data) => {
         if (!data || !Array.isArray(data.notices)) throw new Error('no notices');
         show(data.notices);
@@ -170,8 +179,13 @@
         }
         return data.ok;
       })
-      .catch(() => {
-        show([{ kind: 'error', what: dialog.dataset.noAnswer, action: dialog.dataset.noAnswerAction }]);
+      .catch((error) => {
+        // The server answered and refused (403 from a foreign Origin, 404, 405...): nothing was copied.
+        // No answer at all, or a 5xx while copying, is the case where the person has to look in the folder.
+        const refused = error && error.status >= 400 && error.status < 500;
+        show([refused
+          ? { kind: 'error', what: dialog.dataset.refused, action: dialog.dataset.refusedAction }
+          : { kind: 'error', what: dialog.dataset.noAnswer, action: dialog.dataset.noAnswerAction }]);
         return false;
       })
       .then((ok) => {

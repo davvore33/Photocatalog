@@ -798,3 +798,25 @@ def test_a_new_folder_named_like_a_disk_is_made_not_taken_for_a_disk_that_is_mis
     with pytest.raises(SelectionError) as err:  # but a folder INSIDE a disk that is not there is still the disk
         selections.copy_files(conn, sid, mnt / "gone" / "job")
     assert err.value.code == "disk_unreachable" and err.value.detail == "gone"
+
+
+def test_each_disk_is_looked_at_once_whatever_the_number_of_photos(tmp_path, monkeypatch):
+    """23,000 photos on one NAS must not mean 23,000 looks at the NAS: on a share that no longer answers, each
+    look can wait."""
+    conn = db.connect(tmp_path / "catalog.db")
+    ids = [_photo(conn, f"/Volumes/NAS/p/IMG_{i}.jpg") for i in range(30)]
+    sid = selections.create(conn, "Edit")
+    selections.add(conn, sid, ids)
+    looked = []
+    real_exists = Path.exists
+
+    def counting(self, *a, **k):
+        if str(self).startswith("/Volumes/NAS"):
+            looked.append(str(self))
+        return real_exists(self, *a, **k)
+
+    monkeypatch.setattr(Path, "exists", counting)
+    with pytest.raises(selections.SelectionError) as err:
+        selections.copy_files(conn, sid, tmp_path / "out")
+    assert err.value.code == "source_unreachable"
+    assert looked.count("/Volumes/NAS") == 1

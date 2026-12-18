@@ -15,6 +15,21 @@
     return template.replace('{n}', String(n));
   }
 
+  // The notice after "Sort" says what was just done. A reload must not bring it back, so `?sorted=` leaves the
+  // address as soon as the page is shown; and once the list changes again (Take out, Undo, Redo) the notice
+  // itself is out of date and goes too.
+  (function dropSortParam() {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('sorted')) return;
+    url.searchParams.delete('sorted');
+    window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+  })();
+
+  function forgetSortNotice() {
+    const note = $('sorted-note');
+    if (note) note.remove();
+  }
+
   // The places 1..n, the arrows at the two ends, and the numbers in the text.
   function refreshPlaces() {
     const grid = $('selection-grid');
@@ -122,6 +137,7 @@
             window.location.reload();
             return;
           }
+          forgetSortNotice();
           const again = next && next.querySelector('form[data-take-out] button'); // keyboard: carry on from here
           if (again) again.focus();
           syncFromServer(['selection-history']).catch(() => {}); // the new step, and what Undo would take back
@@ -159,6 +175,7 @@
             if (!synced) return;
             refreshPlaces();
             if (ok) {
+              forgetSortNotice();
               say('');
               announce(which, data.label);
               show(data.focus);
