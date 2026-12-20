@@ -211,6 +211,9 @@ def apply(profile: dict) -> None:
         config.DATE_FILENAME_PATTERNS = list(dates["filename_patterns"])
     if "cameras" in dates:
         config.DATE_CAMERAS = dict(dates["cameras"])
+    from . import firstrun  # after data_dir: the saved choice of the setup page lives in the data folder
+
+    firstrun.apply_saved(profile)
 
 
 def _env_data_dir() -> bool:

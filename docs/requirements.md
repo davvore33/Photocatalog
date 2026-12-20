@@ -49,7 +49,7 @@ Image editing · import/copy into a managed library · sync or cloud storage · 
 | FR-7 | Tagging runs in the background and is resumable. | M | ✅ |
 | FR-8 | Model, endpoint and **tag language** are configurable; the prompt is not fixed in the code. | M | ✅ (`[tagging]` model, endpoint, timeout, language, prompt in the profile) |
 | FR-9 | Tag vocabulary is kept small automatically (plurals, synonyms, formatting), with **neutral** default aliases and user overrides. | S | ✅ (`[tags.aliases]`; none by default; English plural rules skipped for other tag languages) |
-| FR-10 | **Guided setup:** the first run offers the choices (local Ollama, Ollama on another computer, remote API, no tagging), detects Ollama and suggests/downloads a model suited to the machine. Ollama is **optional but recommended**. | M | ❌ |
+| FR-10 | **Guided setup:** the first run offers the choices (local Ollama, Ollama on another computer, remote API, no tagging), detects Ollama and suggests/downloads a model suited to the machine. Ollama is **optional but recommended**. | M | 🟡 (`/setup`: local Ollama with suggestion and download, another computer, no tagging; a remote API is still switched on from the terminal) |
 
 ### Inference providers
 | ID | Requirement | P | Today |

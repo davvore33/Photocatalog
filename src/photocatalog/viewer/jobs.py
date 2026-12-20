@@ -54,9 +54,10 @@ class NeedsTerminal(Exception):
     confirmed (FR-22). The browser has no such screen yet, so it does not start one."""
 
 
-def start_scan(db_path: Path, folder: Path, model: str) -> bool:
-    """Kick off a scan in a background thread. Returns False if one is already running."""
-    if config.PROVIDER_KIND != "ollama":
+def start_scan(db_path: Path, folder: Path, model: str, tag: bool = True) -> bool:
+    """Kick off a scan in a background thread. Returns False if one is already running. With `tag` false
+    only stage A runs (the files are read and catalogued, nothing is tagged: the rows stay pending)."""
+    if tag and config.PROVIDER_KIND != "ollama":
         raise NeedsTerminal()
     with _lock:
         if _state["status"] == "running":
@@ -90,9 +91,10 @@ def start_scan(db_path: Path, folder: Path, model: str) -> bool:
                         # don't clobber "stopping" if a stop arrived right after stage A
                         if not _cancel_event.is_set():
                             _state["phase"] = "tagging"
-                    completed = scanner.scan_stage_b(
-                        conn, summary, model=model, cancel_event=_cancel_event, folder=folder
-                    )
+                    if tag:
+                        completed = scanner.scan_stage_b(
+                            conn, summary, model=model, cancel_event=_cancel_event, folder=folder
+                        )
 
             with _lock:
                 if completed:

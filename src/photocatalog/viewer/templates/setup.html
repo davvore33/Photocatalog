@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}{{ t('setup.title') }} - Photocatalog{% endblock %}
+{% block content %}
+{% from "_notice.html" import notice with context %}
+<h1>{{ t('setup.title') }}</h1>
+<p class="muted">{{ t('setup.intro') }}</p>
+
+{% if error == 'remote' %}
+  {{ notice('info', t('setup.err_remote'), action=t('setup.err_remote_action')) }}
+{% elif error == 'url' %}
+  {{ notice('error', t('setup.err_url'), action=t('setup.err_url_action')) }}
+{% elif error == 'mode' %}
+  {{ notice('error', t('setup.err_mode'), action=t('setup.err_mode_action')) }}
+{% endif %}
+{% if saved.done %}
+  {{ notice('info', t('setup.saved_' + saved.mode)) }}
+{% endif %}
+
+<section aria-labelledby="setup-machine">
+  <h2 id="setup-machine">{{ t('setup.machine_heading') }}</h2>
+  <ul class="setup-facts">
+    <li>
+      {% if ram is none %}{{ t('setup.ram_unknown') }}{% else %}{{ t('setup.ram', gb=ram | round | int) }}{% endif %}
+    </li>
+    <li>
+      {% if found.reachable %}
+        {{ t('setup.ollama_up', url=found.url) }}
+        {% if found.models %}{{ t('setup.ollama_models', models=found.models | join(', ')) }}{% else %}{{ t('setup.ollama_no_models') }}{% endif %}
+      {% else %}
+        {{ t('setup.ollama_down', url=found.url) }}
+      {% endif %}
+    </li>
+  </ul>
+  {% if not found.reachable %}
+    {{ notice('warning', t('setup.install_ollama'), action=t('setup.install_ollama_action')) }}
+  {% endif %}
+</section>
+
+<form method="post" action="{{ url_for('setup_finish') }}" id="setup-form" class="manage-form"
+      data-pull-url="{{ url_for('setup_pull') }}" data-status-url="{{ url_for('setup_pull_status') }}"
+      data-check-url="{{ url_for('setup_check') }}"
+      data-msg-downloading="{{ t('setup.pull_progress', pct='{pct}') }}" data-msg-done="{{ t('setup.pull_done') }}"
+      data-msg-error="{{ t('setup.pull_error') }}" data-msg-busy="{{ t('setup.pull_busy') }}"
+      data-msg-up="{{ t('setup.check_up', models='{models}') }}" data-msg-down="{{ t('setup.check_down') }}" data-msg-bad="{{ t('setup.err_url') }}">
+  <fieldset>
+    <legend>{{ t('setup.choose') }}</legend>
+
+    <div class="setup-option">
+      <label class="check-field">
+        <input type="radio" name="mode" value="local" {% if saved.mode in (none, 'local') %}checked{% endif %}>
+        <span><strong>{{ t('setup.mode_local') }}</strong> — {{ t('setup.mode_local_hint') }}</span>
+      </label>
+      <div class="setup-detail" id="setup-local">
+        {% if rec.model %}
+          <p>{{ t('setup.suggest', model=rec.model, sec=rec.seconds) }}</p>
+          {% if rec.better %}<p class="muted">{{ t('setup.suggest_better', model=rec.better, sec=rec.better_seconds) }}</p>{% endif %}
+          <p class="muted">{{ t('setup.time_hint', per_1000=((rec.seconds * 1000 / 60) | round | int)) }}</p>
+          {% if pulled %}
+            <p>{{ t('setup.model_ready', model=rec.model) }}</p>
+          {% elif found.reachable %}
+            <p>
+              <button type="button" id="setup-pull" data-model="{{ rec.model }}">{{ t('setup.pull_button', model=rec.model) }}</button>
+            </p>
+            <p id="setup-pull-status" role="status" aria-live="polite" class="muted"></p>
+            <progress id="setup-pull-bar" max="100" value="0" hidden aria-label="{{ t('setup.pull_bar') }}"></progress>
+          {% endif %}
+        {% elif not rec.enough %}
+          {{ notice('warning', t('setup.too_small', gb=ram | round | int), action=t('setup.too_small_action')) }}
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="setup-option">
+      <label class="check-field">
+        <input type="radio" name="mode" value="network" {% if saved.mode == 'network' %}checked{% endif %}>
+        <span><strong>{{ t('setup.mode_network') }}</strong> — {{ t('setup.mode_network_hint') }}</span>
+      </label>
+      <div class="setup-detail">
+        <label class="field">
+          <span class="field-label">{{ t('setup.url_label') }}</span>
+          <input type="text" name="url" id="setup-url" value="{{ saved.ollama_url or '' }}" placeholder="http://192.168.1.20:11434">
+        </label>
+        <p><button type="button" id="setup-check">{{ t('setup.check_button') }}</button></p>
+        <p id="setup-check-status" role="status" aria-live="polite" class="muted"></p>
+      </div>
+    </div>
+
+    <div class="setup-option">
+      <label class="check-field">
+        <input type="radio" name="mode" value="remote" {% if saved.mode == 'remote' %}checked{% endif %}>
+        <span><strong>{{ t('setup.mode_remote') }}</strong> — {{ t('setup.mode_remote_hint') }}</span>
+      </label>
+      <div class="setup-detail">
+        <p class="muted">{{ t('setup.remote_how') }}</p>
+        <p><code>photocatalog provider guide</code></p>
+      </div>
+    </div>
+
+    <div class="setup-option">
+      <label class="check-field">
+        <input type="radio" name="mode" value="none" {% if saved.mode == 'none' %}checked{% endif %}>
+        <span><strong>{{ t('setup.mode_none') }}</strong> — {{ t('setup.mode_none_hint') }}</span>
+      </label>
+    </div>
+  </fieldset>
+  <button type="submit">{{ t('setup.save') }}</button>
+</form>
+
+<script src="{{ url_for('static', filename='setup.js') }}"></script>
+{% endblock %}

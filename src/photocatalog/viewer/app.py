@@ -17,7 +17,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse
 from werkzeug.datastructures import MultiDict
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_file, url_for
 
-from .. import bursts, config, db, filemods, folderpicker, logging_setup, photoedit, providers, selections, thumbnails
+from .. import bursts, config, db, filemods, firstrun, folderpicker, logging_setup, photoedit, providers, selections, thumbnails
 from ..filemods import FileChangeError
 from . import i18n, jobs
 
@@ -490,11 +490,16 @@ def _stop_server() -> None:
     signal.raise_signal(signal.SIGINT)
 
 
-def create_app(db_path: Path) -> Flask:
+def create_app(db_path: Path, allowed_hosts: tuple[str, ...] = ()) -> Flask:
+    """`allowed_hosts`: names a reverse proxy on this computer (`tailscale serve`) reaches the viewer as. With any,
+    every request is treated as coming from another machine: the proxy connects from 127.0.0.1, so the address
+    can no longer tell this computer's own browser from the proxy's clients, and the actions that act on this
+    computer (open a file, the folder dialog, the Trash, stopping the viewer) are refused for all of them."""
     logging_setup.setup_logging()
     _FORMATS_CACHE.clear()
     app = Flask(__name__)
     app.config["DB_PATH"] = db_path
+    app.config["ALLOWED_HOSTS"] = frozenset(h.strip().lower() for h in allowed_hosts if h.strip())
     app.config["STOP_SERVER"] = _stop_server  # tests replace it: they must not interrupt pytest
 
     def get_conn() -> sqlite3.Connection:
@@ -523,7 +528,13 @@ def create_app(db_path: Path) -> Flask:
     @app.context_processor
     def inject_i18n():
         lang = current_lang()
-        return {"t": lambda key, **kw: i18n.translate(lang, key, **kw), "current_lang": lang}
+        return {"t": lambda key, **kw: i18n.translate(lang, key, **kw), "current_lang": lang,
+                "set_up": firstrun.is_done()}
+
+    @app.before_request
+    def behind_a_proxy():
+        if app.config["ALLOWED_HOSTS"]:
+            request.remote_addr = "proxied"  # not a loopback address: see create_app (set on the request: it is read once)
 
     @app.before_request
     def reject_cross_origin_posts():
@@ -537,7 +548,7 @@ def create_app(db_path: Path) -> Flask:
             # "same origin" with itself, so Origin alone proves nothing. Our own pages are only ever
             # reached as localhost or 127.0.0.1, and since a POST can now move a file to the Trash,
             # nothing else is accepted.
-            if (urlparse("//" + request.host).hostname or "") not in _LOOPBACK_HOSTS:
+            if (urlparse("//" + request.host).hostname or "").lower() not in _LOOPBACK_HOSTS | app.config["ALLOWED_HOSTS"]:
                 abort(403)
 
     @app.route("/lang/<code>")
@@ -1593,6 +1604,8 @@ def create_app(db_path: Path) -> Flask:
             provider_is_ollama=config.PROVIDER_KIND == "ollama",
             error=request.args.get("error"),
             model_stats=db.model_speed_stats(conn),
+            tag_by_default=firstrun.tagging_by_default(),
+            set_up=firstrun.is_done(),
         )
 
     @app.route("/scan/start", methods=["POST"])
@@ -1609,8 +1622,9 @@ def create_app(db_path: Path) -> Flask:
 
         if not folder.is_dir():
             return refuse("notfound", 400)
+        tag = (request.form.getlist("tag") or ["1"])[-1] != "0"  # the scan page's box (a hidden 0 first); the Activity panel sends nothing: tag
         try:
-            started = jobs.start_scan(app.config["DB_PATH"], folder, model)
+            started = jobs.start_scan(app.config["DB_PATH"], folder, model, tag=tag)
         except jobs.NeedsTerminal:
             return refuse("remote", 400)
         if not started:
@@ -1619,6 +1633,71 @@ def create_app(db_path: Path) -> Flask:
         if wants_json:
             return jsonify(started=True, error=None)
         return redirect(url_for("scan_page", path=folder_str))
+
+    # ---- the first run (FR-10) ------------------------------------------------------------------------
+
+    def _setup_facts(url: str | None = None) -> dict:
+        ram = firstrun.ram_gb()
+        rec = firstrun.recommend(ram)
+        saved = firstrun.state()
+        url = url or saved["ollama_url"] or config.OLLAMA_URL
+        found = firstrun.detect(url)
+        return {"ram": ram, "rec": rec, "saved": saved, "found": found, "url": url,
+                "pulled": rec.model in found["models"] if rec.model else False}
+
+    @app.route("/setup")
+    def setup_page():
+        return render_template("setup.html", **_setup_facts(),
+                               remote_ready=config.PROVIDER_KIND == "openai",
+                               pull=firstrun.pull_status(), error=request.args.get("error"))
+
+    @app.route("/setup/check", methods=["POST"])
+    def setup_check():
+        """Ask the Ollama at an address whether it answers and what it has. Looks at that address only."""
+        url = request.form.get("url", "").strip()
+        if url and not firstrun.valid_ollama_url(url):
+            return jsonify(ok=False, error="url"), 400
+        facts = _setup_facts(url or None)
+        return jsonify(ok=True, reachable=facts["found"]["reachable"], models=facts["found"]["models"],
+                       pulled=facts["pulled"], model=facts["rec"].model)
+
+    @app.route("/setup/pull", methods=["POST"])
+    def setup_pull():
+        """Download one of the known models into the Ollama the person chose. It acts on that server and
+        takes gigabytes, so only this machine's own browser may start it."""
+        if request.remote_addr not in _LOOPBACK_ADDRS:
+            abort(403)
+        model = request.form.get("model", "").strip()
+        url = request.form.get("url", "").strip() or None
+        if url and not firstrun.valid_ollama_url(url):
+            return jsonify(started=False, error="url"), 400
+        try:
+            started = firstrun.start_pull(model, url)
+        except ValueError:
+            return jsonify(started=False, error="model"), 400
+        if not started:
+            return jsonify(started=False, error="busy"), 409
+        return jsonify(started=True)
+
+    @app.route("/setup/pull/status")
+    def setup_pull_status():
+        return jsonify(firstrun.pull_status())
+
+    @app.route("/setup/finish", methods=["POST"])
+    def setup_finish():
+        mode = request.form.get("mode", "")
+        url = request.form.get("url", "").strip()
+        if mode == "remote":  # consent to a remote service is given in a terminal until the browser has that screen
+            return redirect(url_for("setup_page", error="remote"))
+        if mode not in firstrun.MODES:
+            return redirect(url_for("setup_page", error="mode"))
+        try:
+            firstrun.save(mode, url)
+        except ValueError:
+            return redirect(url_for("setup_page", error="url"))
+        if mode == "network":
+            config.OLLAMA_URL = firstrun.chat_url(url)  # this running viewer uses it now, not after a restart
+        return redirect(url_for("scan_page"))
 
     @app.route("/scan/status")
     def scan_status():

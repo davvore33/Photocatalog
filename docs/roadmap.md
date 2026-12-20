@@ -104,7 +104,7 @@ Goal: a non-technical user finishes setup and does everything in the viewer.
 | Item | Reqs | Size | Notes |
 |---|---|---|---|
 | One start command that opens the browser | NFR-4a | S | `photocatalog` with no arguments serves and opens the page. |
-| First-run setup flow (local Ollama / other computer / remote API / no tagging) | FR-10 | L | Detects Ollama, suggests a model by RAM, explains expected time. Depends on phase 2. |
+| First-run setup flow (local Ollama / other computer / remote API / no tagging) | FR-10 | L | Detects Ollama, suggests a model by RAM, explains expected time. Depends on phase 2. **Done in the viewer** (`/setup`) except the remote API, still `provider setup` in a terminal until the browser has the cost screen. |
 | Understandable errors in the UI | NFR-6 | M | Provider unreachable, key invalid, drive not mounted, model missing. |
 | Offline volumes | FR-5 | M | New column through the migration framework. |
 | Maintenance in the viewer: stats, prune, compact, restore | FR-17 | M | Needs a backup list. |
