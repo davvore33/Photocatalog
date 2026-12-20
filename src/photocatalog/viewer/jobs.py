@@ -89,7 +89,7 @@ def start_scan(db_path: Path, folder: Path, model: str, tag: bool = True) -> boo
                     bursts.auto_refresh(conn)  # derived data from the catalog alone; a failure is logged, tagging goes on
                     with _lock:
                         # don't clobber "stopping" if a stop arrived right after stage A
-                        if not _cancel_event.is_set():
+                        if tag and not _cancel_event.is_set():
                             _state["phase"] = "tagging"
                     if tag:
                         completed = scanner.scan_stage_b(

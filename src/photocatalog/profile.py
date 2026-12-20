@@ -169,6 +169,7 @@ def apply(profile: dict) -> None:
         config.MODEL_FROM_PROFILE = True
     if "ollama_url" in tagging:
         config.OLLAMA_URL = tagging["ollama_url"]
+        config.OLLAMA_URL_FROM_PROFILE = True
     if "timeout_seconds" in tagging:
         config.VISION_TIMEOUT_SECONDS = tagging["timeout_seconds"]
     if "language" in tagging:

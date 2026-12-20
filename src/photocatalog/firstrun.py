@@ -26,13 +26,14 @@ logger = logging.getLogger(__name__)
 
 MODES = ("local", "network", "remote", "none")
 
-# What each known model needs, and how fast it was on the author's machine (a 32 GB Mac, 100 mixed
+# What each known model needs (the nominal 8 and 16 GB less a margin: the system reports a little under the
+# size on the box, an 8 GB PC reads 7.4-7.9), and how fast it was on the author's machine (a 32 GB Mac, 100 mixed
 # photos: CLAUDE.md, "Models by speed"). Seconds per photo are a guide, not a promise: the scan measures
 # them again on this machine before it asks to go on (FR-22).
 MODEL_NEEDS = {
-    "gemma3:4b": {"min_ram_gb": 8, "seconds": 3.3},
-    "qwen3-vl:8b-instruct": {"min_ram_gb": 16, "seconds": 6.9},
-    "qwen3-vl:8b": {"min_ram_gb": 16, "seconds": 28.0},  # reasons before it answers: never the one suggested
+    "gemma3:4b": {"min_ram_gb": 7, "seconds": 3.3},
+    "qwen3-vl:8b-instruct": {"min_ram_gb": 15, "seconds": 6.9},
+    "qwen3-vl:8b": {"min_ram_gb": 15, "seconds": 28.0},  # reasons before it answers: never the one suggested
 }
 
 
@@ -117,7 +118,11 @@ def is_done() -> bool:
 
 
 def valid_ollama_url(url: str) -> bool:
-    parts = urlsplit(url.strip())
+    try:
+        parts = urlsplit(url.strip())
+        parts.port  # noqa: B018 - a bad port raises here, not at urlsplit
+    except ValueError:  # `http://[::1`, `http://host:abc`
+        return False
     return parts.scheme in ("http", "https") and bool(parts.hostname) and not parts.username
 
 
@@ -145,12 +150,24 @@ def save(mode: str, ollama_url: str | None = None) -> None:
     os.replace(tmp, path)
 
 
-def apply_saved(profile_data: dict) -> None:
-    """Called by the profile loader after it applied the settings file: the address of the other computer
-    chosen in the setup page, unless the settings file names one (the file wins)."""
+def refresh_url(from_profile: bool | None = None) -> None:
+    """Set `config.OLLAMA_URL` from what applies now: the settings file's address if it names one (the file
+    wins), else the other computer's chosen in the setup page, else the default. Called when the profile is
+    loaded and on every save, so choosing "this computer" again does not keep using the old address."""
+    if from_profile is None:
+        from_profile = config.OLLAMA_URL_FROM_PROFILE
+    if from_profile:
+        return
     saved = state()
-    if saved["mode"] == "network" and saved["ollama_url"] and "ollama_url" not in profile_data.get("tagging", {}):
+    if saved["mode"] == "network" and saved["ollama_url"]:
         config.OLLAMA_URL = chat_url(saved["ollama_url"])
+    else:
+        config.OLLAMA_URL = config.DEFAULT_OLLAMA_URL
+
+
+def apply_saved(profile_data: dict) -> None:
+    """Called by the profile loader after it applied the settings file."""
+    refresh_url("ollama_url" in profile_data.get("tagging", {}))
 
 
 def tagging_by_default() -> bool:
@@ -215,17 +232,19 @@ def _run_pull(model: str, base: str) -> None:
                     event = json.loads(raw)
                 except ValueError:
                     continue
+                if not isinstance(event, dict):
+                    continue
                 if event.get("error"):
                     raise RuntimeError(str(event["error"]))
                 with _lock:
                     _pull["message"] = str(event.get("status", ""))
                     if event.get("total"):
                         _pull["total"] = int(event["total"])
-                        _pull["completed"] = int(event.get("completed", 0))
+                        _pull["completed"] = int(event.get("completed") or 0)
         with _lock:
             _pull.update(status="done", message="success")
         logger.info("model %s downloaded", model)
-    except (requests.RequestException, RuntimeError, ValueError) as exc:
+    except Exception as exc:  # noqa: BLE001 - any failure (a malformed event too) must end the download, or "busy" lasts for ever
         logger.warning("could not download %s: %s", model, exc)
         with _lock:
             _pull.update(status="error", error=str(exc))

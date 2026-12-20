@@ -241,7 +241,7 @@ def cmd_stop(args: argparse.Namespace) -> int:
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
-    from .viewer.app import create_app
+    from .viewer.app import create_app, normalize_host
 
     if not _is_loopback(args.host):
         # The viewer has no login and exposes every photo path and an endpoint that opens files.
@@ -275,7 +275,15 @@ def cmd_serve(args: argparse.Namespace) -> int:
         time.monotonic() - started, images, tag_count, db_path.stat().st_size / 1e6,
     )
 
-    allowed = tuple(args.allow_host or ())
+    allowed = []
+    for given in args.allow_host or ():
+        name = normalize_host(given)
+        if not name:
+            print(f"error: --allow-host {given!r} has no host name in it (give the name the proxy is reached as, "
+                  "e.g. mac.tail1234.ts.net)", file=sys.stderr)
+            return 2
+        allowed.append(name)
+    allowed = tuple(dict.fromkeys(allowed))
     app = create_app(db_path, allowed_hosts=allowed)
     if allowed:
         print(f"  reachable through a proxy on this computer as {', '.join(allowed)}: every request counts as "

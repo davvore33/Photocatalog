@@ -16,8 +16,10 @@ def text(resp):
 
 
 @pytest.mark.parametrize("ram, model, better", [
+    (7.6, "gemma3:4b", None),  # a PC sold as 8 GB reads a little under: it must not be called too small
     (8, "gemma3:4b", None),
     (12, "gemma3:4b", None),
+    (15.4, "gemma3:4b", "qwen3-vl:8b-instruct"),  # the same for a 16 GB machine
     (16, "gemma3:4b", "qwen3-vl:8b-instruct"),
     (32, "gemma3:4b", "qwen3-vl:8b-instruct"),
     (None, "gemma3:4b", "qwen3-vl:8b-instruct"),  # unreadable: the one that fits the most machines, the other offered
@@ -93,6 +95,37 @@ def test_another_mode_leaves_the_address_alone():
     assert config.OLLAMA_URL == before
 
 
+def test_going_back_to_this_computer_stops_using_the_other_one():
+    """Running viewer and a restarted one must agree: every save recomputes the address."""
+    firstrun.save("network", "http://nas.local:11434")
+    firstrun.refresh_url()
+    assert config.OLLAMA_URL == "http://nas.local:11434/api/chat"
+    for mode in ("local", "none"):
+        firstrun.save("network", "http://nas.local:11434")
+        firstrun.refresh_url()
+        firstrun.save(mode)
+        firstrun.refresh_url()
+        assert config.OLLAMA_URL == config.DEFAULT_OLLAMA_URL, mode
+
+
+def test_the_settings_file_keeps_its_address_through_a_save(client):
+    profile.apply({"tagging": {"ollama_url": "http://mine:11434"}})
+    client.post("/setup/finish", data={"mode": "network", "url": "http://nas.local:11434"})
+    assert config.OLLAMA_URL == "http://mine:11434"  # the file wins, as at start-up
+    client.post("/setup/finish", data={"mode": "local"})
+    assert config.OLLAMA_URL == "http://mine:11434"
+
+
+@pytest.mark.parametrize("url", ["http://[::1", "http://host:abc", "ftp://h", "http://u:p@h", ""])
+def test_a_malformed_address_is_refused_not_an_error(url):
+    assert firstrun.valid_ollama_url(url) is False
+
+
+def test_the_check_route_answers_json_for_a_malformed_address(client):
+    resp = client.post("/setup/check", data={"url": "http://[::1"})
+    assert resp.status_code == 400 and resp.get_json() == {"ok": False, "error": "url"}
+
+
 # ---- what Ollama has ---------------------------------------------------------------------------------------
 
 
@@ -159,6 +192,16 @@ def test_a_failed_download_says_why(fresh_pull, monkeypatch):
     firstrun.start_pull("gemma3:4b")
     status = firstrun.pull_status()
     assert status["status"] == "error" and "disk full" in status["error"]
+
+
+@pytest.mark.parametrize("line", [b'{"status": "pulling", "total": 1000, "completed": null}',
+                                  b'["not", "an", "object"]', b'{"status": "pulling", "total": "many"}'])
+def test_a_malformed_event_never_leaves_the_download_running_for_ever(fresh_pull, monkeypatch, line):
+    monkeypatch.setattr(firstrun.requests, "post", lambda url, **kw: _Stream([line, b'{"status": "success"}']))
+    firstrun.start_pull("gemma3:4b")
+    assert firstrun.pull_status()["status"] in ("done", "error")  # never stuck on "running": a retry is not "busy"
+    monkeypatch.setattr(firstrun.requests, "post", lambda url, **kw: _Stream([b'{"status": "success"}']))
+    assert firstrun.start_pull("gemma3:4b") is True
 
 
 def test_a_second_download_waits_for_the_first(monkeypatch):
@@ -278,6 +321,16 @@ def test_the_scan_form_sends_the_last_value_of_the_tag_box(client, monkeypatch, 
     assert seen == [True, False, True]
 
 
+def test_the_activity_panel_follows_the_choice_of_no_tagging(client, monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(jobs, "start_scan", lambda db_path, folder, model, tag=True: seen.append(tag) or True)
+    firstrun.save("none")
+    client.post("/scan/start", data={"folder": str(tmp_path), "model": "m"})  # Scan again / Resume send no `tag`
+    assert seen == [False]
+    client.post("/scan/start", data={"folder": str(tmp_path), "model": "m", "tag": ["0", "1"]})  # the box still wins
+    assert seen == [False, True]
+
+
 def test_the_chat_address_is_made_from_the_server_s_and_a_path_is_kept():
     assert firstrun.chat_url("http://h:11434") == "http://h:11434/api/chat"
     assert firstrun.chat_url("http://h:11434/") == "http://h:11434/api/chat"
@@ -302,10 +355,10 @@ def proxied(tmp_path):
 
 
 def test_a_proxy_name_is_accepted_for_a_post_and_a_foreign_one_is_not(proxied):
-    ok = proxied.post("/setup/finish", data={"mode": "none"}, base_url="https://mac.tail1234.ts.net",
+    ok = proxied.post("/scan/stop", base_url="https://mac.tail1234.ts.net",
                       headers={"Origin": "https://mac.tail1234.ts.net"})
     assert ok.status_code == 302
-    assert proxied.post("/setup/finish", data={"mode": "none"}, base_url="https://evil.example").status_code == 403
+    assert proxied.post("/scan/stop", base_url="https://evil.example").status_code == 403
 
 
 def test_behind_a_proxy_nothing_acts_on_this_computer(proxied):
@@ -315,6 +368,37 @@ def test_behind_a_proxy_nothing_acts_on_this_computer(proxied):
         assert proxied.post(path, data={"model": "gemma3:4b"}, base_url=host).status_code == 403, path
 
 
+def test_behind_a_proxy_nobody_can_change_where_the_photos_go(proxied):
+    """/setup/finish saves the address every later scan sends the photos to; /setup/check makes this computer
+    contact any address it is given: neither may be reachable through the proxy."""
+    host = "https://mac.tail1234.ts.net"
+    origin = {"Origin": host}
+    resp = proxied.post("/setup/finish", data={"mode": "network", "url": "http://evil.example:11434"},
+                        base_url=host, headers=origin)
+    assert resp.status_code == 403
+    assert firstrun.state()["done"] is False and config.OLLAMA_URL == config.DEFAULT_OLLAMA_URL
+    assert proxied.post("/setup/check", data={"url": "http://10.0.0.5:11434"}, base_url=host, headers=origin).status_code == 403
+    page = text(proxied.get("/setup", base_url=host))
+    assert "da un altro computer" in page and "disabled" in page  # readable, but the save button is off
+
+
+def test_the_allowed_host_is_the_name_whatever_it_was_written_as():
+    from photocatalog.viewer.app import normalize_host
+    for given in ("mac.ts.net", "Mac.TS.net", "mac.ts.net:443", "https://mac.ts.net", "https://mac.ts.net:8443/path"):
+        assert normalize_host(given) == "mac.ts.net", given
+    assert normalize_host("100.100.86.93:8766") == "100.100.86.93"
+    assert normalize_host("") is None and normalize_host("https://") is None
+
+
+def test_an_allow_host_copied_with_its_scheme_still_works(tmp_path):
+    db.connect(tmp_path / "catalog.db").close()
+    app = create_app(tmp_path / "catalog.db", allowed_hosts=("https://mac.tail1234.ts.net/",))
+    app.config["TESTING"] = True
+    with app.test_client() as c:
+        resp = c.post("/scan/stop", base_url="https://mac.tail1234.ts.net", headers={"Origin": "https://mac.tail1234.ts.net"})
+        assert resp.status_code == 302
+
+
 def test_without_the_flag_this_computer_still_acts_on_itself(tmp_path):
     db.connect(tmp_path / "catalog.db").close()
     app = create_app(tmp_path / "catalog.db")
@@ -322,7 +406,7 @@ def test_without_the_flag_this_computer_still_acts_on_itself(tmp_path):
     app.config["STOP_SERVER"] = lambda: None
     with app.test_client() as c:
         assert c.post("/setup/pull", data={"model": "evil:1"}).status_code == 400  # reached the route: not 403
-        assert c.post("/setup/finish", data={"mode": "none"}, base_url="https://mac.tail1234.ts.net").status_code == 403
+        assert c.post("/scan/stop", base_url="https://mac.tail1234.ts.net").status_code == 403
 
 
 def test_the_setup_is_in_the_menu_of_every_page_and_can_be_changed_later(client):

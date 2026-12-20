@@ -36,11 +36,14 @@
   {% endif %}
 </section>
 
+{% if not local %}
+  {{ notice('info', t('setup.remote_view'), action=t('setup.remote_view_action')) }}
+{% endif %}
 <form method="post" action="{{ url_for('setup_finish') }}" id="setup-form" class="manage-form"
       data-pull-url="{{ url_for('setup_pull') }}" data-status-url="{{ url_for('setup_pull_status') }}"
       data-check-url="{{ url_for('setup_check') }}"
       data-msg-downloading="{{ t('setup.pull_progress', pct='{pct}') }}" data-msg-done="{{ t('setup.pull_done') }}"
-      data-msg-error="{{ t('setup.pull_error') }}" data-msg-busy="{{ t('setup.pull_busy') }}"
+      data-msg-error="{{ t('setup.pull_error') }}" data-msg-error-action="{{ t('setup.pull_error_action') }}" data-msg-details="{{ t('notice.details') }}" data-msg-busy="{{ t('setup.pull_busy') }}"
       data-msg-up="{{ t('setup.check_up', models='{models}') }}" data-msg-down="{{ t('setup.check_down') }}" data-msg-bad="{{ t('setup.err_url') }}">
   <fieldset>
     <legend>{{ t('setup.choose') }}</legend>
@@ -62,6 +65,7 @@
               <button type="button" id="setup-pull" data-model="{{ rec.model }}">{{ t('setup.pull_button', model=rec.model) }}</button>
             </p>
             <p id="setup-pull-status" role="status" aria-live="polite" class="muted"></p>
+            <div id="setup-pull-notice"></div>
             <progress id="setup-pull-bar" max="100" value="0" hidden aria-label="{{ t('setup.pull_bar') }}"></progress>
           {% endif %}
         {% elif not rec.enough %}
@@ -103,7 +107,7 @@
       </label>
     </div>
   </fieldset>
-  <button type="submit">{{ t('setup.save') }}</button>
+  <button type="submit" {% if not local %}disabled{% endif %}>{{ t('setup.save') }}</button>
 </form>
 
 <script src="{{ url_for('static', filename='setup.js') }}"></script>

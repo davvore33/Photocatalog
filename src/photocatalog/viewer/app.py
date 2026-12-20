@@ -490,6 +490,16 @@ def _stop_server() -> None:
     signal.raise_signal(signal.SIGINT)
 
 
+def normalize_host(value: str) -> str | None:
+    """The host name of what `--allow-host` was given: `mac.ts.net`, `mac.ts.net:443` and
+    `https://mac.ts.net/` are all `mac.ts.net` (the POST check compares the name only). None if it has none."""
+    value = value.strip().lower()
+    try:
+        return urlparse(value if "//" in value else "//" + value).hostname or None
+    except ValueError:
+        return None
+
+
 def create_app(db_path: Path, allowed_hosts: tuple[str, ...] = ()) -> Flask:
     """`allowed_hosts`: names a reverse proxy on this computer (`tailscale serve`) reaches the viewer as. With any,
     every request is treated as coming from another machine: the proxy connects from 127.0.0.1, so the address
@@ -499,7 +509,7 @@ def create_app(db_path: Path, allowed_hosts: tuple[str, ...] = ()) -> Flask:
     _FORMATS_CACHE.clear()
     app = Flask(__name__)
     app.config["DB_PATH"] = db_path
-    app.config["ALLOWED_HOSTS"] = frozenset(h.strip().lower() for h in allowed_hosts if h.strip())
+    app.config["ALLOWED_HOSTS"] = frozenset(filter(None, (normalize_host(h) for h in allowed_hosts)))
     app.config["STOP_SERVER"] = _stop_server  # tests replace it: they must not interrupt pytest
 
     def get_conn() -> sqlite3.Connection:
@@ -1622,7 +1632,8 @@ def create_app(db_path: Path, allowed_hosts: tuple[str, ...] = ()) -> Flask:
 
         if not folder.is_dir():
             return refuse("notfound", 400)
-        tag = (request.form.getlist("tag") or ["1"])[-1] != "0"  # the scan page's box (a hidden 0 first); the Activity panel sends nothing: tag
+        # the scan page's box (a hidden 0 first); the Activity panel sends nothing: what was chosen in the setup
+        tag = (request.form.getlist("tag") or ["1" if firstrun.tagging_by_default() else "0"])[-1] != "0"
         try:
             started = jobs.start_scan(app.config["DB_PATH"], folder, model, tag=tag)
         except jobs.NeedsTerminal:
@@ -1647,13 +1658,16 @@ def create_app(db_path: Path, allowed_hosts: tuple[str, ...] = ()) -> Flask:
 
     @app.route("/setup")
     def setup_page():
-        return render_template("setup.html", **_setup_facts(),
+        return render_template("setup.html", **_setup_facts(), local=request.remote_addr in _LOOPBACK_ADDRS,
                                remote_ready=config.PROVIDER_KIND == "openai",
                                pull=firstrun.pull_status(), error=request.args.get("error"))
 
     @app.route("/setup/check", methods=["POST"])
     def setup_check():
-        """Ask the Ollama at an address whether it answers and what it has. Looks at that address only."""
+        """Ask the Ollama at an address whether it answers and what it has. Looks at that address only, and
+        from this computer only: behind a proxy anyone could make it contact any address and read the answer."""
+        if request.remote_addr not in _LOOPBACK_ADDRS:
+            abort(403)
         url = request.form.get("url", "").strip()
         if url and not firstrun.valid_ollama_url(url):
             return jsonify(ok=False, error="url"), 400
@@ -1685,6 +1699,8 @@ def create_app(db_path: Path, allowed_hosts: tuple[str, ...] = ()) -> Flask:
 
     @app.route("/setup/finish", methods=["POST"])
     def setup_finish():
+        if request.remote_addr not in _LOOPBACK_ADDRS:  # it decides where every later scan sends the photos
+            abort(403)
         mode = request.form.get("mode", "")
         url = request.form.get("url", "").strip()
         if mode == "remote":  # consent to a remote service is given in a terminal until the browser has that screen
@@ -1695,8 +1711,7 @@ def create_app(db_path: Path, allowed_hosts: tuple[str, ...] = ()) -> Flask:
             firstrun.save(mode, url)
         except ValueError:
             return redirect(url_for("setup_page", error="url"))
-        if mode == "network":
-            config.OLLAMA_URL = firstrun.chat_url(url)  # this running viewer uses it now, not after a restart
+        firstrun.refresh_url()  # this running viewer uses the choice now, not after a restart
         return redirect(url_for("scan_page"))
 
     @app.route("/scan/status")
