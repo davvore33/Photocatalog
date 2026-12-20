@@ -802,21 +802,23 @@ def test_a_new_folder_named_like_a_disk_is_made_not_taken_for_a_disk_that_is_mis
 
 def test_each_disk_is_looked_at_once_whatever_the_number_of_photos(tmp_path, monkeypatch):
     """23,000 photos on one NAS must not mean 23,000 looks at the NAS: on a share that no longer answers, each
-    look can wait."""
+    look can wait. The disk is a stand-in that is not there, so the test is the same on every system."""
     conn = db.connect(tmp_path / "catalog.db")
-    ids = [_photo(conn, f"/Volumes/NAS/p/IMG_{i}.jpg") for i in range(30)]
+    ids = [_photo(conn, tmp_path / "nas" / f"IMG_{i}.jpg") for i in range(30)]
     sid = selections.create(conn, "Edit")
     selections.add(conn, sid, ids)
+    disk = tmp_path / "disk-that-is-not-there"
+    monkeypatch.setattr(selections, "_mount_root", lambda path: disk if "nas" in path.parts else None)
     looked = []
     real_exists = Path.exists
 
     def counting(self, *a, **k):
-        if str(self).startswith("/Volumes/NAS"):
-            looked.append(str(self))
+        if self == disk:
+            looked.append(self)
         return real_exists(self, *a, **k)
 
     monkeypatch.setattr(Path, "exists", counting)
     with pytest.raises(selections.SelectionError) as err:
         selections.copy_files(conn, sid, tmp_path / "out")
     assert err.value.code == "source_unreachable"
-    assert looked.count("/Volumes/NAS") == 1
+    assert len(looked) == 1
