@@ -241,7 +241,7 @@ def cmd_stop(args: argparse.Namespace) -> int:
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
-    from .viewer.app import create_app
+    from .viewer.app import create_app, normalize_host
 
     if not _is_loopback(args.host):
         # The viewer has no login and exposes every photo path and an endpoint that opens files.
@@ -275,7 +275,20 @@ def cmd_serve(args: argparse.Namespace) -> int:
         time.monotonic() - started, images, tag_count, db_path.stat().st_size / 1e6,
     )
 
-    app = create_app(db_path)
+    allowed = []
+    for given in args.allow_host or ():
+        name = normalize_host(given)
+        if not name:
+            print(f"error: --allow-host {given!r} has no host name in it (give the name the proxy is reached as, "
+                  "e.g. mac.tail1234.ts.net)", file=sys.stderr)
+            return 2
+        allowed.append(name)
+    allowed = tuple(dict.fromkeys(allowed))
+    app = create_app(db_path, allowed_hosts=allowed)
+    if allowed:
+        print(f"  reachable through a proxy on this computer as {', '.join(allowed)}: every request counts as "
+              "coming from another machine, so opening files, the folder dialog, the Trash and Stop viewer are refused",
+              file=sys.stderr)
     logger.info("starting web server on %s (Ctrl+C to stop)", url)
     if not args.debug:  # the debug reloader runs this twice; skip the readiness probe there
         threading.Thread(target=_announce_when_listening, args=(url, started), daemon=True).start()
@@ -602,6 +615,9 @@ def build_parser() -> argparse.ArgumentParser:
     serve_p.add_argument("--host", default="127.0.0.1")
     serve_p.add_argument("--port", type=int, default=config.DEFAULT_PORT)
     serve_p.add_argument("--debug", action="store_true")
+    serve_p.add_argument("--allow-host", action="append", metavar="NAME",
+                         help="a name a proxy on this computer (e.g. `tailscale serve`) reaches the viewer as; "
+                              "all requests are then treated as remote, so nothing that acts on this computer works")
     serve_p.set_defaults(func=cmd_serve)
 
     stop_p = subparsers.add_parser("stop", help="Stop the viewer that `serve` started")

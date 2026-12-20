@@ -62,7 +62,9 @@ set_data_dir(default_data_dir())
 LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_BACKUP_COUNT = 3
 
-OLLAMA_URL = "http://localhost:11434/api/chat"
+DEFAULT_OLLAMA_URL = "http://localhost:11434/api/chat"
+OLLAMA_URL = DEFAULT_OLLAMA_URL
+OLLAMA_URL_FROM_PROFILE = False  # True when the settings file names the address: then nothing swaps it
 # Where tagging is done. "ollama" (this machine or another one, OLLAMA_URL) or "openai": any server
 # speaking the OpenAI chat API, which sends the photo OUT of this program (see providers.py).
 PROVIDER_KIND = "ollama"

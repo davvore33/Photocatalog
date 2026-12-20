@@ -36,6 +36,7 @@ If `gemma3:4b` is not pulled but another known model is (`qwen3-vl:8b-instruct`,
 photocatalog scan ~/Pictures/Vacation     # scan a folder and update the catalog
 photocatalog serve                         # start the viewer at http://127.0.0.1:8765
 photocatalog stop                          # stop it (or press "Stop viewer" in the page)
+photocatalog serve --allow-host NAME       # behind a reverse proxy (e.g. `tailscale serve`): accept NAME, read-only for the Mac
 photocatalog stats                         # catalog statistics
 photocatalog prune                         # remove entries for files that no longer exist (backs up first)
 photocatalog compact                       # strip unused EXIF blobs from older entries and shrink the DB (backs up first)
@@ -53,6 +54,10 @@ The catalog, thumbnails and logs live outside the repository, in your data folde
 ### Scanning from the browser
 
 The viewer has a **"+ Scansiona"** page (`/scan`) with a folder browser (shortcuts for Home/Desktop/Pictures/Documents/`/Volumes`, plus a path field) to pick a folder and start a scan without touching the terminal. The model is chosen from a list of what your Ollama has pulled (models that cannot read images are set apart); if the default is not pulled, or Ollama does not answer, the page says so and how to fix it, and the model name can still be typed. The page opens on the folder and model of your last scan. The scan runs in a background thread on the server and the page polls live progress (files seen, tagged, errors) until it's done — no need to keep the tab open, `photocatalog stats` or a refresh of `/scan` will show the same status. Only one scan runs at a time, and a **"Ferma lo scan in corso"** button appears while it's running to cancel it (it stops at the next file boundary, so it can take a while if it's mid-tag — up to the vision request timeout). Starting a scan on a very shallow path (like `/` or `/Users`) asks for confirmation first, since that could mean walking the entire disk.
+
+### Setup and first run
+
+The **Setup** page (`/setup`, the "Setup" link in the menu on every page, so a choice can be changed at any time; the scan page and an empty catalog also point to it until you have chosen) asks where the photos are tagged and does the part that used to need the terminal. It reads this computer's memory and asks the Ollama server whether it answers and what it has, then offers four choices: **Ollama on this computer** (it suggests `gemma3:4b`, the fastest known model, and also names the slower, richer `qwen3-vl:8b-instruct` when there are about 16 GB or more; a machine with less than about 8 GB is told so), with a **Download** button and a progress bar when the model is missing; **Ollama on another computer** (type its address, e.g. `http://192.168.1.20:11434`, and try it); **a remote service**, which for now is switched on from a terminal (`photocatalog provider guide`, then `provider setup`), where you see what is sent and give your consent; and **no tagging**, after which the scan page leaves its "Tag the photos with the model" box unticked (the photos are catalogued and stay pending). The seconds per photo it shows were measured on the author's 32 GB Mac: the scan measures your own machine before it asks to go on. Only the models the program knows can be downloaded, and only from this computer's own browser; the choice itself can be saved only from there too, so someone who reaches the viewer through a proxy (`serve --allow-host`) can read the page but not change where the photos go. The choice is kept in `setup.json` in the data folder, not in your settings file: a program does not rewrite a file you wrote, and the settings file still wins for every value it holds.
 
 ### macOS launcher app
 

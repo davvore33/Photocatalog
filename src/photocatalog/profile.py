@@ -169,6 +169,7 @@ def apply(profile: dict) -> None:
         config.MODEL_FROM_PROFILE = True
     if "ollama_url" in tagging:
         config.OLLAMA_URL = tagging["ollama_url"]
+        config.OLLAMA_URL_FROM_PROFILE = True
     if "timeout_seconds" in tagging:
         config.VISION_TIMEOUT_SECONDS = tagging["timeout_seconds"]
     if "language" in tagging:
@@ -211,6 +212,9 @@ def apply(profile: dict) -> None:
         config.DATE_FILENAME_PATTERNS = list(dates["filename_patterns"])
     if "cameras" in dates:
         config.DATE_CAMERAS = dict(dates["cameras"])
+    from . import firstrun  # after data_dir: the saved choice of the setup page lives in the data folder
+
+    firstrun.apply_saved(profile)
 
 
 def _env_data_dir() -> bool:

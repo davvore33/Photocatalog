@@ -58,6 +58,7 @@
     {% else %}
       <p class="empty-title">{{ t('index.empty_title') }}</p>
       <p>{{ t('index.empty_catalog') }} <a href="{{ url_for('scan_page') }}">{{ t('index.empty_action') }}</a></p>
+      {% if not set_up %}<p><a href="{{ url_for('setup_page') }}">{{ t('setup.open') }}</a></p>{% endif %}
     {% endif %}
   </div>
 {% endif %}
@@ -73,6 +74,7 @@
   </nav>
   {% endif %}
   <span class="status-tools">
+    <a class="filters-link" href="#library-filters">{{ t('lib.jump_filters') }}</a>
     <a class="folders-link" href="{{ url_for('folders', **dict(filters, nodate='')) }}">{{ t('index.browse_folders') }}</a>
     <label class="size-control">
       <span>{{ t('lib.thumbnails') }}</span>

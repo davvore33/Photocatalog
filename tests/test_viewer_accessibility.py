@@ -139,6 +139,7 @@ def pages(tmp_path, monkeypatch):
         "grid-not-burst": "/?burst=none&format=jpg",
         "grid-burst-group": "/?burst=5",
         "bursts": "/bursts",
+        "setup": "/setup",
         "folders": "/folders",
         "folder-open": "/folders?at=2024-03",
         "detail": f"/image/{ok}",

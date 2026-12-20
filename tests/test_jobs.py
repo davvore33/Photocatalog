@@ -163,3 +163,23 @@ def test_start_scan_reports_unavailable_vision_backend(tmp_path: Path):
     assert "ollama down" in status["error"]
     with db.open_db(db_path) as conn:
         assert db.stats(conn)["by_status"] == {"pending": 1}
+
+
+def test_a_scan_without_tagging_never_shows_a_tagging_phase(tmp_path: Path):
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    Image.new("RGB", (20, 20), (10, 20, 30)).save(folder / "a.jpg", "JPEG")
+    phases = []
+    real_now = jobs._now
+
+    def watching_now():
+        phases.append(jobs._state["phase"])  # called while the job finishes, before it says "done"
+        return real_now()
+
+    with patch.object(jobs, "_now", watching_now), \
+            patch("photocatalog.vision.generate_tags", side_effect=AssertionError("must not tag")):
+        assert jobs.start_scan(tmp_path / "catalog.db", folder, "fake-model", tag=False) is True
+        status = _wait_until_idle_or_done()
+
+    assert status["status"] == "done" and status["counts"]["tagged"] == 0
+    assert "tagging" not in phases

@@ -5,6 +5,11 @@
 
 <h1>{{ t('scan.heading') }}</h1>
 
+{% if not set_up %}
+  {{ notice('info', t('setup.not_done'), action=t('setup.not_done_action')) }}
+  <p><a href="{{ url_for('setup_page') }}">{{ t('setup.open') }}</a></p>
+{% endif %}
+
 {% if error == 'notfound' %}
   {{ notice('error', t('scan.error_notfound'), action=t('scan.error_notfound_action')) }}
 {% elif error == 'remote' %}
@@ -75,6 +80,12 @@
       <input type="text" name="model" value="{{ default_model }}">
     {% endif %}
   </label>
+  <label class="check-field">
+    <input type="hidden" name="tag" value="0">
+    <input type="checkbox" name="tag" value="1" {% if tag_by_default %}checked{% endif %}>
+    {{ t('scan.tag_label') }}
+  </label>
+  {% if not tag_by_default %}<p class="muted">{{ t('scan.tag_off_hint') }}</p>{% endif %}
   <button type="submit" id="scan-submit" {% if status.status == 'running' %}disabled{% endif %}>
     {{ t('scan.scan_button', name=(browse_path.name or browse_path)) }}
   </button>
