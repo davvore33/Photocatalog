@@ -216,16 +216,38 @@ def _open_in_browser(url: str) -> None:
         print(f"Open {url} in your browser.", file=sys.stderr)
 
 
+def _local_session():
+    """A `requests` session for the viewer on this computer: it ignores HTTP_PROXY and the like, which
+    would send a call to 127.0.0.1 to a proxy that cannot reach it."""
+    import requests
+
+    session = requests.Session()
+    session.trust_env = False
+    return session
+
+
+def _viewer_url(host: str, port: int) -> str:
+    """The address of the viewer; an IPv6 host needs its brackets (`http://[::1]:8765/`)."""
+    shown = f"[{host}]" if ":" in host else host
+    return f"http://{shown}:{port}/"
+
+
 def _is_our_viewer(host: str, port: int) -> bool:
     """True when what answers on this port is a Photocatalog viewer (it says so at /ping)."""
     import requests
 
-    shown = f"[{host}]" if ":" in host else host
     try:
-        body = requests.get(f"http://{shown}:{port}/ping", timeout=2).json()
+        with _local_session() as session:
+            body = session.get(_viewer_url(host, port) + "ping", timeout=2).json()
     except (requests.RequestException, ValueError):
         return False
     return isinstance(body, dict) and body.get("app") == "photocatalog"
+
+
+def _asks_for_other_settings(args: argparse.Namespace) -> bool:
+    """True when the command line asks for something a viewer that already runs cannot take on now."""
+    other_db = Path(args.db).expanduser() != Path(config.DEFAULT_DB_PATH).expanduser()
+    return bool(other_db or args.allow_host or args.debug)
 
 
 def _is_loopback(host: str) -> bool:
@@ -245,10 +267,10 @@ def cmd_stop(args: argparse.Namespace) -> int:
     if not _is_loopback(args.host):
         print(f"error: {args.host!r} is not this computer; the viewer only runs on 127.0.0.1, ::1 or localhost.", file=sys.stderr)
         return 2
-    host = f"[{args.host}]" if ":" in args.host else args.host
-    url = f"http://{host}:{args.port}/quit"
+    url = _viewer_url(args.host, args.port) + "quit"
     try:
-        resp = requests.post(url, headers={"Accept": "application/json"}, timeout=5)
+        with _local_session() as session:
+            resp = session.post(url, headers={"Accept": "application/json"}, timeout=5)
         body = resp.json() if resp.ok else {}
     except requests.ConnectionError:
         print(f"No viewer is running on port {args.port}.", file=sys.stderr)
@@ -281,10 +303,19 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
     started = time.monotonic()
     db_path = Path(args.db).expanduser()
-    url = f"http://{args.host}:{args.port}/"
+    url = _viewer_url(args.host, args.port)
 
     busy = _port_in_use(args.host, args.port)
     if busy is not None and args.open and _is_our_viewer(busy, args.port):
+        if _asks_for_other_settings(args):
+            # opening the running viewer would show another catalog or configuration than the one asked for
+            print(
+                f"error: a viewer is already running on port {args.port} with its own settings, so --db, "
+                f"--allow-host and --debug cannot apply to it. Stop it with `photocatalog stop` first, or "
+                f"pick another port with --port.",
+                file=sys.stderr,
+            )
+            return 1
         print(f"The viewer is already running: {url}")
         _open_in_browser(url)
         return 0
@@ -321,10 +352,10 @@ def cmd_serve(args: argparse.Namespace) -> int:
               "coming from another machine, so opening files, the folder dialog, the Trash and Stop viewer are refused",
               file=sys.stderr)
     logger.info("starting web server on %s (Ctrl+C to stop)", url)
-    if not args.debug:  # the debug reloader runs this twice; skip the readiness probe there
-        threading.Thread(target=_announce_when_listening, args=(url, started, args.open), daemon=True).start()
     if args.debug:
-        if args.open:
+        # The reloader runs this twice: the parent only watches the files, the child serves (and is
+        # restarted on every edit). The parent opens the page, once; the child must not.
+        if args.open and os.environ.get("WERKZEUG_RUN_MAIN") != "true":
             threading.Thread(target=_announce_when_listening, args=(url, started, True), daemon=True).start()
         app.run(host=args.host, port=args.port, debug=args.debug)
         return 0
@@ -334,6 +365,8 @@ def cmd_serve(args: argparse.Namespace) -> int:
     from werkzeug.serving import make_server
 
     server = make_server(args.host, args.port, app, threaded=True)
+    # only now: with the port ours, so a second launch that lost the race dies without opening a page
+    threading.Thread(target=_announce_when_listening, args=(url, started, args.open), daemon=True).start()
     app.config["STOP_SERVER"] = server.shutdown
     try:
         server.serve_forever()

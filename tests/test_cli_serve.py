@@ -151,6 +151,7 @@ def test_when_the_viewer_already_runs_the_command_only_opens_it(tmp_path: Path, 
     opened = []
     monkeypatch.setattr(cli, "_open_in_browser", opened.append)
     monkeypatch.setattr(cli, "_is_our_viewer", lambda host, port: True)
+    monkeypatch.setattr(config, "DEFAULT_DB_PATH", tmp_path / "c.db")
     with patch("werkzeug.serving.make_server") as make:
         code = cli.main(["serve", "--open", "--db", str(tmp_path / "c.db"), "--port", str(listener)])
     assert code == 0
@@ -180,14 +181,90 @@ def test_is_our_viewer_reads_the_ping(monkeypatch, tmp_path: Path):
         def __init__(self, body): self._body = body
         def json(self): return self._body
 
-    monkeypatch.setattr(requests, "get", lambda *a, **k: Reply({"app": "photocatalog"}))
+    monkeypatch.setattr(requests.Session, "get", lambda *a, **k: Reply({"app": "photocatalog"}))
     assert cli._is_our_viewer("127.0.0.1", 8765) is True
-    monkeypatch.setattr(requests, "get", lambda *a, **k: Reply({"app": "other"}))
+    monkeypatch.setattr(requests.Session, "get", lambda *a, **k: Reply({"app": "other"}))
     assert cli._is_our_viewer("127.0.0.1", 8765) is False
-    monkeypatch.setattr(requests, "get", lambda *a, **k: Reply("<html>"))
+    monkeypatch.setattr(requests.Session, "get", lambda *a, **k: Reply("<html>"))
     assert cli._is_our_viewer("127.0.0.1", 8765) is False
 
     def refuse(*a, **k):
         raise requests.ConnectionError()
-    monkeypatch.setattr(requests, "get", refuse)
+    monkeypatch.setattr(requests.Session, "get", refuse)
     assert cli._is_our_viewer("127.0.0.1", 8765) is False
+
+
+# --- review of PR #20 ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("extra", [["--db", "other.db"], ["--allow-host", "mac.ts.net"], ["--debug"]])
+def test_a_running_viewer_is_not_shown_for_a_request_it_cannot_honour(tmp_path: Path, listener, monkeypatch, capsys, extra):
+    """`--db B` while a viewer shows catalog A must not open A as if it were B."""
+    opened = []
+    monkeypatch.setattr(cli, "_open_in_browser", opened.append)
+    monkeypatch.setattr(cli, "_is_our_viewer", lambda host, port: True)
+    monkeypatch.setattr(config, "DEFAULT_DB_PATH", tmp_path / "c.db")
+    extra = [str(tmp_path / x) if x.endswith(".db") else x for x in extra]
+    code = cli.main(["serve", "--open", "--port", str(listener), *extra])
+    assert code == 1
+    assert opened == []
+    assert "photocatalog stop" in capsys.readouterr().err
+
+
+def test_an_ipv6_host_makes_a_valid_address():
+    assert cli._viewer_url("::1", 8765) == "http://[::1]:8765/"
+    assert cli._viewer_url("127.0.0.1", 8765) == "http://127.0.0.1:8765/"
+    assert cli._viewer_url("localhost", 8765) == "http://localhost:8765/"
+    from urllib.parse import urlsplit
+
+    assert urlsplit(cli._viewer_url("::1", 8765)).hostname == "::1"
+    assert urlsplit(cli._viewer_url("::1", 8765)).port == 8765
+
+
+def test_calls_to_this_computer_ignore_the_proxy_settings(monkeypatch):
+    """With HTTP_PROXY set and no NO_PROXY, a ping to 127.0.0.1 would go to the proxy and fail."""
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+    monkeypatch.setenv("http_proxy", "http://proxy.invalid:3128")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    with cli._local_session() as session:
+        assert session.trust_env is False
+        assert session.get_adapter("http://127.0.0.1:8765/") is not None
+        prepared = session.prepare_request(__import__("requests").Request("GET", "http://127.0.0.1:8765/ping"))
+        assert session.rebuild_proxies(prepared, {}) == {}
+
+
+def _run_debug(tmp_path: Path, monkeypatch, run_main):
+    """`serve --debug --open` with Flask's own runner faked; returns the pages the process would open."""
+    opened = []
+    monkeypatch.setattr(cli, "_announce_when_listening",
+                        lambda url, started, open_browser=False: opened.append(url) if open_browser else None)
+    if run_main is None:
+        monkeypatch.delenv("WERKZEUG_RUN_MAIN", raising=False)
+    else:
+        monkeypatch.setenv("WERKZEUG_RUN_MAIN", run_main)
+    with patch("flask.Flask.run"):
+        assert cli.main(["serve", "--debug", "--open", "--db", str(tmp_path / "c.db"), "--port", str(_free_port())]) == 0
+    import time
+    time.sleep(0.2)
+    return opened
+
+
+def test_with_the_debug_reloader_only_the_parent_opens_the_page(tmp_path: Path, monkeypatch):
+    """The reloader runs the command twice and restarts the child on every edit: one tab, not one per run."""
+    assert len(_run_debug(tmp_path, monkeypatch, None)) == 1      # the parent that watches the files
+    assert _run_debug(tmp_path, monkeypatch, "true") == []        # the child that serves
+
+
+def test_a_launch_that_loses_the_port_opens_nothing(tmp_path: Path, monkeypatch):
+    """Two launches at once: the one whose bind fails must not open a page on the other's viewer."""
+    opened = []
+    monkeypatch.setattr(cli, "_open_in_browser", opened.append)
+
+    def lost(*a, **k):
+        raise OSError(98, "Address already in use")
+
+    with patch("werkzeug.serving.make_server", lost), pytest.raises(OSError):
+        cli.main(["serve", "--open", "--db", str(tmp_path / "c.db"), "--port", str(_free_port())])
+    import time
+    time.sleep(0.3)
+    assert opened == []
