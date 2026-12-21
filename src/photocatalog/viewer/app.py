@@ -1740,6 +1740,11 @@ def create_app(db_path: Path, allowed_hosts: tuple[str, ...] = ()) -> Flask:
             return jsonify(stopped=True, app="photocatalog", scan_stopped=scan_was_running)
         return render_template("stopped.html", scan_stopped=scan_was_running)
 
+    @app.route("/ping")
+    def ping():
+        """Who answers here: lets `photocatalog` tell its own running viewer from another program on the port."""
+        return jsonify(app="photocatalog")
+
     @app.route("/open/<int:image_id>", methods=["POST"])
     def open_original(image_id: int):
         # This launches apps on the machine running the server, so only that machine's

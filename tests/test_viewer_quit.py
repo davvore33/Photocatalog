@@ -75,7 +75,7 @@ class _Reply:
 
 
 def test_stop_command_reports_success(capsys):
-    with patch("requests.post", return_value=_Reply({"stopped": True, "app": "photocatalog", "scan_stopped": True})) as post:
+    with patch("requests.Session.post", return_value=_Reply({"stopped": True, "app": "photocatalog", "scan_stopped": True})) as post:
         assert cli.main(["stop", "--port", "9001"]) == 0
     assert post.call_args.args[0] == "http://127.0.0.1:9001/quit"
     out = capsys.readouterr().out
@@ -83,19 +83,19 @@ def test_stop_command_reports_success(capsys):
 
 
 def test_stop_command_says_when_nothing_is_running(capsys):
-    with patch("requests.post", side_effect=requests.ConnectionError):
+    with patch("requests.Session.post", side_effect=requests.ConnectionError):
         assert cli.main(["stop", "--port", "9001"]) == 1
     assert "No viewer is running on port 9001" in capsys.readouterr().err
 
 
 def test_stop_command_does_not_trust_a_server_that_does_not_confirm(capsys):
-    with patch("requests.post", return_value=_Reply({}, ok=False)):
+    with patch("requests.Session.post", return_value=_Reply({}, ok=False)):
         assert cli.main(["stop"]) == 1
     assert "did not confirm" in capsys.readouterr().err
 
 
 def test_stop_command_only_talks_to_this_computer(capsys):
-    with patch("requests.post") as post:
+    with patch("requests.Session.post") as post:
         assert cli.main(["stop", "--host", "192.168.1.5"]) == 2
     post.assert_not_called()
 
