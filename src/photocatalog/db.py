@@ -574,14 +574,27 @@ def stats(conn: sqlite3.Connection) -> dict:
     }
 
 
+def slimmed_exif_text(original: str, slim) -> str | None:
+    """The stored EXIF text rewritten through `slim`, or None when it cannot be read (truncated text, or
+    JSON that is not the object `slim` expects). One bad row must not stop the others."""
+    try:
+        return json.dumps(slim(json.loads(original)))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 def slim_stored_exif(conn: sqlite3.Connection, slim) -> int:
-    """Rewrite every stored exif_json through `slim`, in one transaction. Returns rows changed."""
+    """Rewrite every stored exif_json through `slim`, in one transaction. Returns rows changed. A row that
+    cannot be read is left as it is (and logged), not rewritten."""
     changed = 0
     rows = conn.execute("SELECT id, exif_json FROM images WHERE exif_json IS NOT NULL")
     updates = []
     for row in rows:
         original = row["exif_json"]
-        slimmed = json.dumps(slim(json.loads(original)))
+        slimmed = slimmed_exif_text(original, slim)
+        if slimmed is None:
+            logger.warning("the stored EXIF of photo %s cannot be read: left as it is", row["id"])
+            continue
         if slimmed != original:
             updates.append((slimmed, row["id"]))
             changed += 1

@@ -40,7 +40,8 @@ class MaintenanceError(Exception):
         self.detail = detail
 
 
-ERROR_CODES = ("scan_running", "disk_full", "backup_failed", "compact_failed", "nothing_selected", "not_a_backup", "delete_failed")
+ERROR_CODES = ("scan_running", "catalog_busy", "disk_full", "backup_failed", "compact_failed", "nothing_selected",
+               "not_a_backup", "delete_failed")
 
 
 # ---- what the catalog is -------------------------------------------------------------------------
@@ -73,6 +74,7 @@ class CompactPlan:
     reclaimable: int   # what the file gives back just by being rewritten
     needs: int         # free disk space the job needs
     disk_free: int
+    unreadable: int = 0  # stored EXIF blocks that could not be read (they are left alone)
 
     @property
     def worthwhile(self) -> bool:
@@ -85,16 +87,20 @@ class CompactPlan:
 
 def plan_compact(conn: sqlite3.Connection, db_path: Path) -> CompactPlan:
     """What compacting would do. Reads every stored EXIF block (about a second for 50,000 photos), writes nothing."""
-    rows = saved = 0
+    rows = saved = unreadable = 0
     for row in conn.execute("SELECT exif_json FROM images WHERE exif_json IS NOT NULL"):
         original = row["exif_json"]
-        slimmed = json.dumps(exif_extract.slim_exif(json.loads(original)))
-        if slimmed != original:
+        slimmed = db.slimmed_exif_text(original, exif_extract.slim_exif)
+        if slimmed is None:
+            unreadable += 1
+        elif slimmed != original:
             rows += 1
             saved += len(original) - len(slimmed)
+    if unreadable:
+        logger.warning("%d stored EXIF blocks cannot be read; compacting leaves them as they are", unreadable)
     info = catalog_info(conn, db_path)
     return CompactPlan(rows=rows, saved=saved, reclaimable=info.reclaimable,
-                       needs=2 * info.size + _MARGIN_BYTES, disk_free=info.disk_free)
+                       needs=2 * info.size + _MARGIN_BYTES, disk_free=info.disk_free, unreadable=unreadable)
 
 
 @dataclass(frozen=True)
@@ -103,6 +109,20 @@ class CompactResult:
     after: int
     slimmed: int
     backup: str
+
+
+def _check_nobody_is_writing(conn: sqlite3.Connection) -> None:
+    """Take the write lock for an instant, before the safety copy is made: a `photocatalog scan` run from a
+    terminal (the viewer cannot see it) would otherwise meet `VACUUM`'s exclusive lock half way. This cannot
+    hold the lock through `VACUUM` (it refuses to run inside a transaction), but it does turn "somebody is
+    writing right now" into a clear refusal before a copy of the whole catalog is made for nothing."""
+    if conn.in_transaction:
+        conn.rollback()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError as exc:
+        raise MaintenanceError("catalog_busy", str(exc)) from exc
+    conn.rollback()
 
 
 def compact(conn: sqlite3.Connection, db_path: Path) -> CompactResult:
@@ -114,6 +134,7 @@ def compact(conn: sqlite3.Connection, db_path: Path) -> CompactResult:
     free = shutil.disk_usage(db_path.parent).free
     if free < 2 * before + _MARGIN_BYTES:
         raise MaintenanceError("disk_full", f"{free} bytes free, {2 * before + _MARGIN_BYTES} needed")
+    _check_nobody_is_writing(conn)
     try:
         backup = db.backup_catalog(conn, db_path, "pre-compact")
     except (OSError, sqlite3.Error) as exc:
@@ -121,7 +142,7 @@ def compact(conn: sqlite3.Connection, db_path: Path) -> CompactResult:
     try:
         slimmed = db.slim_stored_exif(conn, exif_extract.slim_exif)
         conn.execute("VACUUM")
-    except sqlite3.Error as exc:  # most often "database is locked": a page is being read at this moment
+    except (sqlite3.Error, ValueError, TypeError) as exc:  # most often "database is locked": a page is being read
         logger.exception("compacting failed (the safety copy %s is kept)", backup.name)
         raise MaintenanceError("compact_failed", str(exc)) from exc
     after = db_path.stat().st_size
@@ -162,8 +183,20 @@ def list_backups(db_path: Path) -> list[Backup]:
             size = path.stat().st_size
         except (ValueError, OSError):
             continue
-        found.append(Backup(path.name, size, made_at, match.group(3) or ""))
+        found.append(Backup(path.name, size, made_at, _reason(match.group(3) or "")))
     return sorted(found, key=lambda b: (b.made_at, b.name), reverse=True)
+
+
+def _reason(label: str) -> str:
+    """The label without the counter `db.backup_catalog` appends when two copies are made in the same
+    second (`-2`, `-3`...). A label that ends in a number of its own (`pre-schema-7`) keeps it: only
+    `pre-schema` is such a label, so `pre-schema-7` is the label and `pre-schema-7-2` its second copy."""
+    if label.isdigit():
+        return ""
+    match = re.fullmatch(r"(.+)-\d+", label)
+    if match and match.group(1) != "pre-schema":
+        return match.group(1)
+    return label
 
 
 def glob_escape(text: str) -> str:

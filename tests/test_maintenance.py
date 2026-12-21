@@ -243,10 +243,11 @@ def test_compacting_is_refused_while_a_scan_runs(viewer, monkeypatch):
 
     client, path = viewer
     before = path.read_bytes()
-    monkeypatch.setattr(jobs, "get_status", lambda: {"status": "running"})
+    monkeypatch.setitem(jobs._state, "status", "running")
     resp = client.post("/maintenance/compact")
     assert resp.status_code == 409 and "scansione in corso" in resp.get_data(as_text=True)
     assert path.read_bytes() == before
+    assert not any(b.reason == "pre-compact" for b in maintenance.list_backups(path))
 
 
 def test_a_failed_compaction_says_what_to_do(viewer, monkeypatch):
@@ -274,7 +275,8 @@ def test_deleting_copies_goes_through_a_review_page(viewer):
 def test_keep_the_newest_three_picks_the_older_ones(viewer):
     client, _ = viewer
     html = client.get("/maintenance/backups/delete?keep=3").get_data(as_text=True)
-    assert "1 copie" in html and "2026-10-01" in html and "2026-10-04" not in html
+    assert "eliminare 1 copia (" in html and "1 copie" not in html
+    assert "2026-10-01" in html and "2026-10-04" not in html
     assert "copia più recente" not in html
 
 
@@ -312,11 +314,15 @@ def test_the_catalog_itself_cannot_be_chosen_as_a_copy(viewer, name):
     assert path.exists() and len(maintenance.list_backups(path)) == 4
 
 
-def test_behind_a_proxy_the_page_reads_and_nothing_acts(proxied):
+def test_behind_a_proxy_the_page_reads_and_nothing_acts(proxied, monkeypatch):
     client, path = proxied
     host = "https://mac.tail1234.ts.net"
+    def never(*a, **k):
+        raise AssertionError("the check reads every EXIF block: not for a client behind the proxy")
+
+    monkeypatch.setattr(maintenance, "plan_compact", never)
     page = client.get("/maintenance?check=compact", base_url=host).get_data(as_text=True)
-    assert "solo da leggere" in page
+    assert "solo da leggere" in page and "Vedi cosa cambierebbe" not in page
     assert 'name="names"' not in page and 'action="/maintenance/compact"' not in page
     origin = {"Origin": host}
     assert client.post("/maintenance/compact", base_url=host, headers=origin).status_code == 403
@@ -335,3 +341,121 @@ def test_the_size_filter_reads_like_a_disk(viewer):
         out = render_template_string("{{ a|size }}|{{ b|size }}|{{ c|size }}|{{ d|size }}|{{ e|size }}",
                                      a=0, b=999, c=215_400_000, d=1_400_000_000, e=65_600)
     assert out == "0 B|999 B|215 MB|1.4 GB|66 KB"
+
+
+# ---- the review's findings -----------------------------------------------------------------------
+
+def test_a_copy_made_in_the_same_second_keeps_its_reason(tmp_path):
+    """db.backup_catalog adds -2, -3... when two copies share a second: that is a counter, not a reason."""
+    for stamp in ("20261001-100000", "20261001-100000-2", "20261002-100000-pre-remove", "20261002-100000-pre-remove-2",
+                  "20261003-100000-pre-schema-7", "20261003-100000-pre-schema-7-2", "20261004-100000-pre-compact-12"):
+        (tmp_path / f"catalog.db.bak-{stamp}").write_bytes(b"x")
+    reasons = {b.name.split(".bak-")[1]: b.reason for b in maintenance.list_backups(tmp_path / "catalog.db")}
+    assert reasons == {
+        "20261001-100000": "", "20261001-100000-2": "",
+        "20261002-100000-pre-remove": "pre-remove", "20261002-100000-pre-remove-2": "pre-remove",
+        "20261003-100000-pre-schema-7": "pre-schema-7", "20261003-100000-pre-schema-7-2": "pre-schema-7",
+        "20261004-100000-pre-compact-12": "pre-compact",
+    }
+
+
+def _break_one_exif(path, text="{\"Exif\": {\"Make\": \"tru"):
+    conn = db.connect(path)
+    conn.execute("UPDATE images SET exif_json = ? WHERE path = '/photos/0.jpg'", (text,))
+    conn.commit()
+    return conn
+
+
+@pytest.mark.parametrize("bad", ['{"Exif": {"Make": "tru', "[1, 2]", '"text"', '{"Exif": 5}'])
+def test_a_stored_exif_that_cannot_be_read_does_not_stop_the_plan_or_the_compaction(catalog, bad):
+    conn, path = catalog
+    conn.close()
+    conn = _break_one_exif(path, bad)
+    plan = maintenance.plan_compact(conn, path)
+    assert plan.rows == 5 and plan.unreadable == 1
+    result = maintenance.compact(conn, path)
+    assert result.slimmed == 5
+    assert conn.execute("SELECT exif_json FROM images WHERE path = '/photos/0.jpg'").fetchone()[0] == bad  # left alone
+    conn.close()
+
+
+def test_the_page_says_how_many_stored_exif_blocks_it_cannot_read(viewer):
+    client, path = viewer
+    _break_one_exif(path).close()
+    html = client.get("/maintenance?check=compact").get_data(as_text=True)
+    assert "1 foto hanno dati EXIF salvati che non si riescono a leggere" in html
+    assert client.post("/maintenance/compact").status_code == 302
+
+
+def test_somebody_writing_to_the_catalog_refuses_before_a_copy_is_made(viewer):
+    """A scan started from a terminal is invisible to the viewer: it shows as the write lock being taken."""
+    import sqlite3
+
+    client, path = viewer
+    other = sqlite3.connect(path, timeout=0.1)
+    other.execute("BEGIN IMMEDIATE")
+    try:
+        resp = client.post("/maintenance/compact")
+    finally:
+        other.rollback()
+        other.close()
+    assert resp.status_code == 409
+    assert "sta scrivendo nel catalogo" in resp.get_data(as_text=True)
+    assert not any(b.reason == "pre-compact" for b in maintenance.list_backups(path))
+    assert client.post("/maintenance/compact").status_code == 302  # and when it is free again, it works
+
+
+def test_a_browser_scan_cannot_start_while_the_catalog_is_being_compacted(tmp_path):
+    from photocatalog.viewer import jobs
+
+    with jobs.hold_catalog() as held:
+        assert held is True
+        assert jobs.start_scan(tmp_path / "catalog.db", tmp_path, "m", tag=False) is False
+        with jobs.hold_catalog() as again:  # a second compaction at the same time
+            assert again is False
+    with jobs.hold_catalog() as free:  # and the hold is gone afterwards
+        assert free is True
+
+
+def test_the_hold_is_refused_while_a_scan_runs(monkeypatch):
+    from photocatalog.viewer import jobs
+
+    monkeypatch.setitem(jobs._state, "status", "running")
+    with jobs.hold_catalog() as held:
+        assert held is False
+    assert jobs._catalog_held is False  # a refused hold leaves nothing behind
+
+
+def test_the_result_notice_leaves_the_address_when_the_page_is_shown(viewer):
+    client, _ = viewer
+    html = client.get("/maintenance?compacted=1&before=900&after=10").get_data(as_text=True)
+    assert "maintenance.js" in html
+    script = (Path(__file__).resolve().parent.parent / "src/photocatalog/viewer/static/maintenance.js").read_text()
+    for name in ("compacted", "before", "after", "slimmed", "backup", "deleted", "freed"):
+        assert f"'{name}'" in script
+
+
+def test_one_copy_is_not_called_copies(viewer):
+    client, path = viewer
+    for stamp in STAMPS[1:]:
+        (path.parent / f"catalog.db.bak-{stamp}").unlink()
+    page = client.get("/maintenance").get_data(as_text=True)
+    assert "1 copia, " in page and "1 copie" not in page
+    review = client.get("/maintenance/backups/delete?names=catalog.db.bak-20261001-100000").get_data(as_text=True)
+    assert "eliminare 1 copia (" in review and "Elimina 1 copia per sempre" in review and "1 copie" not in review
+    done = client.get("/maintenance?deleted=1&freed=1000").get_data(as_text=True)
+    assert "Eliminata 1 copia di sicurezza" in done
+    client.set_cookie("lang", "en")
+    review = client.get("/maintenance/backups/delete?names=catalog.db.bak-20261001-100000").get_data(as_text=True)
+    assert "Delete 1 copy for good" in review and "1 copies" not in review
+    assert "Deleted 1 safety copy" in client.get("/maintenance?deleted=1&freed=1000").get_data(as_text=True)
+
+
+def test_the_size_filter_never_shows_a_thousand_of_a_unit(viewer):
+    client, _ = viewer
+    from flask import render_template_string
+
+    with client.application.test_request_context():
+        out = render_template_string("{% for n in ns %}{{ n|size }}|{% endfor %}",
+                                     ns=[999_600, 999_960_000, 999_500, 99_960_000, 999_400, 1_000_000, 0])
+    assert out == "1.0 MB|1.0 GB|1.0 MB|100 MB|999 KB|1.0 MB|0 B|"

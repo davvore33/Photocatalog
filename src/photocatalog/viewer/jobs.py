@@ -2,6 +2,7 @@ import dataclasses
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -11,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 _cancel_event = threading.Event()
+_catalog_held = False  # the viewer is rewriting the catalog itself (compacting): no scan may start meanwhile
 _state = {
     "status": "idle",  # idle | running | done | cancelled | error
     "phase": None,  # scanning | tagging | stopping | done | cancelled | error
@@ -27,6 +29,24 @@ _state = {
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+@contextmanager
+def hold_catalog():
+    """Keep a browser scan from starting while the catalog is being rewritten (compacting). Yields False,
+    without holding anything, when a scan is running or the catalog is already held, so the check and the
+    hold are one step under the lock (a scan started in another tab between the two could not be seen)."""
+    global _catalog_held
+    with _lock:
+        free = _state["status"] != "running" and not _catalog_held
+        if free:
+            _catalog_held = True
+    try:
+        yield free
+    finally:
+        if free:
+            with _lock:
+                _catalog_held = False
 
 
 def get_status() -> dict:
@@ -60,7 +80,7 @@ def start_scan(db_path: Path, folder: Path, model: str, tag: bool = True) -> boo
     if tag and config.PROVIDER_KIND != "ollama":
         raise NeedsTerminal()
     with _lock:
-        if _state["status"] == "running":
+        if _state["status"] == "running" or _catalog_held:
             return False
         _cancel_event.clear()
         _state.update(

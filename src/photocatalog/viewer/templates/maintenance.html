@@ -11,7 +11,7 @@
   {{ notice('info', t('maint.done_compact', before=done.before | size, after=done.after | size, n=done.slimmed),
             detail=t('maint.done_compact_backup', name=done.backup) if done.backup else none) }}
 {% elif done and done.kind == 'deleted' %}
-  {{ notice('info', t('maint.done_deleted', n=done.n, freed=done.freed | size)) }}
+  {{ notice('info', t('maint.done_deleted_one', freed=done.freed | size) if done.n == 1 else t('maint.done_deleted', n=done.n, freed=done.freed | size)) }}
 {% endif %}
 {% if not local %}
   {{ notice('info', t('maint.remote_view'), action=t('maint.remote_view_action')) }}
@@ -79,10 +79,10 @@
 <section aria-labelledby="maint-compact">
   <h2 id="maint-compact">{{ t('maint.compact_heading') }}</h2>
   <p>{{ t('maint.compact_intro') }}</p>
-  {% if plan is none %}
+  {% if plan is none and local %}
     <p class="form-actions"><a class="button" href="{{ url_for('maintenance_page', check='compact') }}#maint-compact">{{ t('maint.compact_check') }}</a></p>
     <p class="muted">{{ t('maint.compact_check_hint') }}</p>
-  {% else %}
+  {% elif plan is not none %}
     {% if not plan.worthwhile %}
       {{ notice('info', t('maint.compact_nothing')) }}
     {% else %}
@@ -91,6 +91,7 @@
         {% if plan.reclaimable %}<li>{{ t('maint.compact_free', size=plan.reclaimable | size) }}</li>{% endif %}
         <li>{{ t('maint.compact_needs', needs=plan.needs | size, free=plan.disk_free | size) }}</li>
       </ul>
+      {% if plan.unreadable %}<p class="muted">{{ t('maint.compact_unreadable', n=plan.unreadable) }}</p>{% endif %}
       {% if not plan.fits %}
         {{ notice('error', t('maint.err.disk_full'), action=t('maint.err.disk_full.action')) }}
       {% elif local and not scan_running %}
@@ -111,7 +112,7 @@
   {% if not backups %}
     <p class="muted">{{ t('maint.backups_none') }}</p>
   {% else %}
-    <p>{{ t('maint.backups_total', n=backups | length, size=backups_total | size) }}</p>
+    <p>{{ t('maint.backups_total_one', size=backups_total | size) if backups | length == 1 else t('maint.backups_total', n=backups | length, size=backups_total | size) }}</p>
     <form method="get" action="{{ url_for('maintenance_delete_backups') }}" class="manage-form">
       <table class="model-stats-table backups-table">
         <caption class="sr-only">{{ t('maint.backups_heading') }}</caption>
@@ -149,4 +150,5 @@
     <p class="muted">{{ t('maint.backups_where') }}</p>
   {% endif %}
 </section>
+<script src="{{ url_for('static', filename='maintenance.js') }}"></script>
 {% endblock %}

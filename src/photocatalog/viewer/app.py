@@ -546,8 +546,10 @@ def create_app(db_path: Path, allowed_hosts: tuple[str, ...] = ()) -> Flask:
         """A byte count a person can read: 215 MB, 1.4 GB (decimal units, like the disk's own)."""
         n = float(n or 0)
         for unit in ("B", "KB", "MB", "GB", "TB"):
-            if n < 1000 or unit == "TB":
-                return f"{n:.0f} {unit}" if unit in ("B", "KB") or n >= 100 else f"{n:.1f} {unit}"
+            # round first, then look at the unit: 999.6 KB is "1.0 MB", not "1000 KB"
+            shown = round(n) if unit in ("B", "KB") or n >= 99.95 else round(n, 1)
+            if shown < 1000 or unit == "TB":
+                return f"{shown:.0f} {unit}" if unit in ("B", "KB") or shown >= 100 else f"{shown:.1f} {unit}"
             n /= 1000
         return ""
 
@@ -1766,7 +1768,10 @@ def create_app(db_path: Path, allowed_hosts: tuple[str, ...] = ()) -> Flask:
 
     @app.route("/maintenance")
     def maintenance_page():
-        return _maintenance_page(check=request.args.get("check") == "compact")
+        # The check reads every stored EXIF block (a second or more on a big catalog): only this computer's
+        # own browser may ask for it, not whoever reaches the viewer through a proxy.
+        check = request.args.get("check") == "compact" and request.remote_addr in _LOOPBACK_ADDRS
+        return _maintenance_page(check=check)
 
     @app.route("/maintenance/compact", methods=["POST"])
     def maintenance_compact():
@@ -1774,12 +1779,15 @@ def create_app(db_path: Path, allowed_hosts: tuple[str, ...] = ()) -> Flask:
         so only this computer's own browser may ask and not while a scan is writing to it."""
         if request.remote_addr not in _LOOPBACK_ADDRS:
             abort(403)
-        if _scan_running():
-            return _maintenance_error(maintenance.MaintenanceError("scan_running"), 409)
-        try:
-            result = maintenance.compact(get_conn(), Path(app.config["DB_PATH"]))
-        except maintenance.MaintenanceError as err:
-            return _maintenance_error(err, 507 if err.code == "disk_full" else 500)
+        with jobs.hold_catalog() as held:  # no browser scan may start while the catalog is rewritten
+            if not held:
+                code = "scan_running" if _scan_running() else "catalog_busy"
+                return _maintenance_error(maintenance.MaintenanceError(code), 409)
+            try:
+                result = maintenance.compact(get_conn(), Path(app.config["DB_PATH"]))
+            except maintenance.MaintenanceError as err:
+                status = {"disk_full": 507, "catalog_busy": 409}.get(err.code, 500)
+                return _maintenance_error(err, status)
         return redirect(url_for("maintenance_page", compacted=1, before=result.before, after=result.after,
                                 slimmed=result.slimmed, backup=result.backup))
 
