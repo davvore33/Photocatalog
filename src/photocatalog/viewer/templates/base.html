@@ -17,6 +17,7 @@
       <a class="nav-link" href="{{ url_for('bursts_page') }}" {% if request.endpoint == 'bursts_page' %}aria-current="page"{% endif %}>{{ t('nav.bursts') }}</a>
       <a class="nav-link" href="{{ url_for('scan_page') }}" {% if request.endpoint == 'scan_page' %}aria-current="page"{% endif %}>{{ t('nav.scan') }}</a>
       <a class="nav-link" href="{{ url_for('setup_page') }}" {% if request.endpoint == 'setup_page' %}aria-current="page"{% endif %}>{{ t('nav.setup') }}</a>
+      <a class="nav-link" href="{{ url_for('maintenance_page') }}" {% if request.endpoint in ('maintenance_page', 'maintenance_delete_backups') %}aria-current="page"{% endif %}>{{ t('nav.maintenance') }}</a>
     </nav>
     <div class="header-right">
       <div class="activity">

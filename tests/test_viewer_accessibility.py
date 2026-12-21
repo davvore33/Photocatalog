@@ -128,6 +128,8 @@ def pages(tmp_path, monkeypatch):
     add_step = selections.next_undo(conn, chosen)["id"]
     selections.create(conn, "Vuota")
     conn.close()
+    for stamp in ("20261001-100000", "20261002-100000-pre-remove", "20261003-100000-pre-schema-7"):
+        (tmp_path / f"catalog.db.bak-{stamp}").write_bytes(b"x" * 3000)  # safety copies, for the Maintenance page
 
     app = create_app(tmp_path / "catalog.db")
     app.config["TESTING"] = True
@@ -166,6 +168,13 @@ def pages(tmp_path, monkeypatch):
         "detail-in-selection": f"/image/{ok}?back=selection%3D{chosen}",
         "grid-added-notice": f"/?sel_added=2&sel_already=0&sel_id={chosen}&sel_action={add_step}",
         "grid-undone-notice": f"/?sel_undone={chosen}",
+        "maintenance": "/maintenance",
+        "maintenance-check": "/maintenance?check=compact",
+        "maintenance-compacted": "/maintenance?compacted=1&before=215000000&after=180000000&slimmed=3&backup=catalog.db.bak-20261003-100000-pre-compact",
+        "maintenance-deleted": "/maintenance?deleted=2&freed=6000",
+        "backups-delete": "/maintenance/backups/delete?keep=1",
+        "backups-delete-all": "/maintenance/backups/delete?keep=0",
+        "backups-delete-none": ("/maintenance/backups/delete", {"expected": "0"}, 400),
     }
 
     def fetch(name: str, lang: str) -> str:
@@ -189,7 +198,8 @@ NAMES = ["grid", "grid-filtered", "grid-no-results", "folders", "folder-open", "
          "scan", "scan-notfound", "scan-remote", "remove", "remove-file-missing", "edit", "edit-review",
          "edit-error", "file-error", "selections", "selection", "selection-empty", "selection-delete",
          "selection-copied", "selection-error", "selection-add-error", "detail-in-selection", "grid-not-burst",
-         "grid-added-notice", "grid-undone-notice"]
+         "grid-added-notice", "grid-undone-notice", "maintenance", "maintenance-check", "maintenance-compacted",
+         "maintenance-deleted", "backups-delete", "backups-delete-all", "backups-delete-none"]
 
 
 @pytest.mark.parametrize("lang", ["it", "en"])
