@@ -189,7 +189,7 @@ def _port_in_use(host: str, port: int) -> str | None:
     return None
 
 
-def _announce_when_listening(url: str, started: float) -> None:
+def _announce_when_listening(url: str, started: float, open_browser: bool = False) -> None:
     for _ in range(300):
         try:
             with socket.create_connection((urlsplit(url).hostname, urlsplit(url).port), timeout=0.2):
@@ -199,6 +199,33 @@ def _announce_when_listening(url: str, started: float) -> None:
     else:
         return
     logger.info("READY after %.1fs: open %s", time.monotonic() - started, url)
+    if open_browser:
+        _open_in_browser(url)
+
+
+def _open_in_browser(url: str) -> None:
+    """Show the viewer in the default browser; where that cannot be done, say the address (never an error)."""
+    import webbrowser
+
+    try:
+        opened = webbrowser.open(url)
+    except Exception:  # a browser that cannot be started must not stop the viewer
+        logger.exception("could not start a browser")
+        opened = False
+    if not opened:
+        print(f"Open {url} in your browser.", file=sys.stderr)
+
+
+def _is_our_viewer(host: str, port: int) -> bool:
+    """True when what answers on this port is a Photocatalog viewer (it says so at /ping)."""
+    import requests
+
+    shown = f"[{host}]" if ":" in host else host
+    try:
+        body = requests.get(f"http://{shown}:{port}/ping", timeout=2).json()
+    except (requests.RequestException, ValueError):
+        return False
+    return isinstance(body, dict) and body.get("app") == "photocatalog"
 
 
 def _is_loopback(host: str) -> bool:
@@ -257,6 +284,10 @@ def cmd_serve(args: argparse.Namespace) -> int:
     url = f"http://{args.host}:{args.port}/"
 
     busy = _port_in_use(args.host, args.port)
+    if busy is not None and args.open and _is_our_viewer(busy, args.port):
+        print(f"The viewer is already running: {url}")
+        _open_in_browser(url)
+        return 0
     if busy is not None:
         print(
             f"error: port {args.port} is already in use (answers on {busy}). Is another "
@@ -291,8 +322,10 @@ def cmd_serve(args: argparse.Namespace) -> int:
               file=sys.stderr)
     logger.info("starting web server on %s (Ctrl+C to stop)", url)
     if not args.debug:  # the debug reloader runs this twice; skip the readiness probe there
-        threading.Thread(target=_announce_when_listening, args=(url, started), daemon=True).start()
+        threading.Thread(target=_announce_when_listening, args=(url, started, args.open), daemon=True).start()
     if args.debug:
+        if args.open:
+            threading.Thread(target=_announce_when_listening, args=(url, started, True), daemon=True).start()
         app.run(host=args.host, port=args.port, debug=args.debug)
         return 0
 
@@ -575,7 +608,7 @@ def cmd_dates(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="photocatalog")
-    subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers = parser.add_subparsers(dest="command")  # no command = `serve --open` (see main)
 
     scan_p = subparsers.add_parser("scan", help="Scan a folder and update the catalog")
     scan_p.add_argument("folder")
@@ -615,6 +648,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve_p.add_argument("--host", default="127.0.0.1")
     serve_p.add_argument("--port", type=int, default=config.DEFAULT_PORT)
     serve_p.add_argument("--debug", action="store_true")
+    serve_p.add_argument("--open", action="store_true",
+                         help="open the viewer in the browser once it is up (if it already runs, just open it)")
     serve_p.add_argument("--allow-host", action="append", metavar="NAME",
                          help="a name a proxy on this computer (e.g. `tailscale serve`) reaches the viewer as; "
                               "all requests are then treated as remote, so nothing that acts on this computer works")
@@ -824,6 +859,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command is None:  # NFR-4a: the bare command starts the app and shows it
+        args = parser.parse_args(["serve", "--open"])
     try:
         return args.func(args)
     except db.CatalogTooNew as exc:

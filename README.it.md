@@ -34,7 +34,8 @@ Se `gemma3:4b` non è scaricato ma ne hai un altro tra quelli noti (`qwen3-vl:8b
 
 ```bash
 photocatalog scan ~/Pictures/Vacanze     # scansiona una cartella e aggiorna il catalogo
-photocatalog serve                        # avvia il viewer su http://127.0.0.1:8765
+photocatalog                              # avvia il viewer e lo apre nel browser (se è già avviato, lo apre soltanto)
+photocatalog serve                        # avvia il viewer su http://127.0.0.1:8765 (con --open apre anche il browser)
 photocatalog stop                         # lo ferma (o premi «Ferma il viewer» nella pagina)
 photocatalog serve --allow-host NOME      # dietro un proxy (es. `tailscale serve`): accetta NOME, le azioni sul Mac restano rifiutate
 photocatalog stats                        # statistiche sul catalogo

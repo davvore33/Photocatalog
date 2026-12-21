@@ -34,7 +34,8 @@ If `gemma3:4b` is not pulled but another known model is (`qwen3-vl:8b-instruct`,
 
 ```bash
 photocatalog scan ~/Pictures/Vacation     # scan a folder and update the catalog
-photocatalog serve                         # start the viewer at http://127.0.0.1:8765
+photocatalog                               # start the viewer and open it in your browser (or just open it if it already runs)
+photocatalog serve                         # start the viewer at http://127.0.0.1:8765 (add --open to open the browser)
 photocatalog stop                          # stop it (or press "Stop viewer" in the page)
 photocatalog serve --allow-host NAME       # behind a reverse proxy (e.g. `tailscale serve`): accept NAME, read-only for the Mac
 photocatalog stats                         # catalog statistics
