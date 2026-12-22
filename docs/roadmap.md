@@ -107,7 +107,7 @@ Goal: a non-technical user finishes setup and does everything in the viewer.
 | First-run setup flow (local Ollama / other computer / remote API / no tagging) | FR-10 | L | Detects Ollama, suggests a model by RAM, explains expected time. Depends on phase 2. **Done in the viewer** (`/setup`) except the remote API, still `provider setup` in a terminal until the browser has the cost screen. |
 | Understandable errors in the UI | NFR-6 | M | Provider unreachable, key invalid, drive not mounted, model missing. |
 | Offline volumes | FR-5 | M | New column through the migration framework. |
-| Maintenance in the viewer: stats, prune, compact, restore | FR-17 | M | Needs a backup list. |
+| Maintenance in the viewer: stats, prune, compact, restore | FR-17 | M | Needs a backup list. **Done** (`/maintenance`): stats, compact, and the list of copies with deletion. **Left**: `prune` (after offline volumes, FR-5: with the NAS unplugged it would remove its photos) and restore from a copy. |
 | Hardware guidance | NFR-5 | S | Written down and surfaced in setup. |
 
 **Exit:** on a clean machine, from `pipx install` to a first tagged scan with no terminal use after the install command. **Checkpoint:** someone who is not a developer does this on a machine they have never used, with nobody explaining, and what stops them is fixed before the phase closes (the same test as Phase 2b, on the new screens).

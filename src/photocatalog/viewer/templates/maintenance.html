@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}{{ t('maint.title') }} - Photocatalog{% endblock %}
+{% block content %}
+{% from "_notice.html" import notice with context %}
+<h1>{{ t('maint.title') }}</h1>
+<p class="muted">{{ t('maint.intro') }}</p>
+
+{% if error %}
+  {{ notice('error', error.what, action=error.action, detail=error.detail) }}
+{% elif done and done.kind == 'compact' %}
+  {{ notice('info', t('maint.done_compact', before=done.before | size, after=done.after | size, n=done.slimmed),
+            detail=t('maint.done_compact_backup', name=done.backup) if done.backup else none) }}
+{% elif done and done.kind == 'deleted' %}
+  {{ notice('info', t('maint.done_deleted_one', freed=done.freed | size) if done.n == 1 else t('maint.done_deleted', n=done.n, freed=done.freed | size)) }}
+{% endif %}
+{% if not local %}
+  {{ notice('info', t('maint.remote_view'), action=t('maint.remote_view_action')) }}
+{% endif %}
+
+<section aria-labelledby="maint-catalog">
+  <h2 id="maint-catalog">{{ t('maint.catalog_heading') }}</h2>
+  <ul class="setup-facts">
+    <li>{{ t('maint.fact_photos', n=stats.total_images) }}</li>
+    <li>{{ t('maint.fact_size', size=info.size | size) }}</li>
+    <li>{{ t('maint.fact_schema', n=info.schema) }}</li>
+    <li>{{ t('maint.fact_disk', size=info.disk_free | size) }}</li>
+  </ul>
+</section>
+
+<section aria-labelledby="maint-stats">
+  <h2 id="maint-stats">{{ t('maint.stats_heading') }}</h2>
+  {% if stats.by_status %}
+  <table class="model-stats-table">
+    <caption class="sr-only">{{ t('maint.stats_status_caption') }}</caption>
+    <thead><tr><th scope="col">{{ t('maint.stats_status') }}</th><th scope="col">{{ t('maint.stats_count') }}</th></tr></thead>
+    <tbody>
+      {% for status, n in stats.by_status.items() %}
+        <tr><td>{{ t('maint.status.' + status) if status in ('done', 'pending', 'error') else status }}</td><td>{{ n }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if stats.top_tags %}
+  <h3>{{ t('maint.stats_tags_heading') }}</h3>
+  <table class="model-stats-table">
+    <caption class="sr-only">{{ t('maint.stats_tags_heading') }}</caption>
+    <thead><tr><th scope="col">{{ t('maint.stats_tag') }}</th><th scope="col">{{ t('maint.stats_count') }}</th></tr></thead>
+    <tbody>
+      {% for name, n in stats.top_tags %}
+        <tr><td><a href="{{ url_for('index', tags=name) }}">{{ name }}</a></td><td>{{ n }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if stats.model_stats %}
+  <h3>{{ t('scan.model_stats_heading') }}</h3>
+  <table class="model-stats-table">
+    <caption class="sr-only">{{ t('scan.model_stats_heading') }}</caption>
+    <thead>
+      <tr>
+        <th scope="col">{{ t('scan.model_stats_model') }}</th>
+        <th scope="col">{{ t('scan.model_stats_count') }}</th>
+        <th scope="col">{{ t('scan.model_stats_avg') }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in stats.model_stats %}
+        <tr>
+          <td>{{ row.model }}</td>
+          <td>{{ row.successes }}/{{ row.n }}</td>
+          <td>{{ '%.1f'|format(row.avg_seconds) + 's' if row.avg_seconds is not none else '—' }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+
+<section aria-labelledby="maint-compact">
+  <h2 id="maint-compact">{{ t('maint.compact_heading') }}</h2>
+  <p>{{ t('maint.compact_intro') }}</p>
+  {% if plan is none and local %}
+    <p class="form-actions"><a class="button" href="{{ url_for('maintenance_page', check='compact') }}#maint-compact">{{ t('maint.compact_check') }}</a></p>
+    <p class="muted">{{ t('maint.compact_check_hint') }}</p>
+  {% elif plan is not none %}
+    {% if not plan.worthwhile %}
+      {{ notice('info', t('maint.compact_nothing')) }}
+    {% else %}
+      <ul class="setup-facts">
+        {% if plan.rows %}<li>{{ t('maint.compact_rows', n=plan.rows, size=plan.saved | size) }}</li>{% endif %}
+        {% if plan.reclaimable %}<li>{{ t('maint.compact_free', size=plan.reclaimable | size) }}</li>{% endif %}
+        <li>{{ t('maint.compact_needs', needs=plan.needs | size, free=plan.disk_free | size) }}</li>
+      </ul>
+      {% if plan.unreadable %}<p class="muted">{{ t('maint.compact_unreadable', n=plan.unreadable) }}</p>{% endif %}
+      {% if not plan.fits %}
+        {{ notice('error', t('maint.err.disk_full'), action=t('maint.err.disk_full.action')) }}
+      {% elif local and not scan_running %}
+        <form method="post" action="{{ url_for('maintenance_compact') }}" class="manage-form">
+          <button type="submit">{{ t('maint.compact_button') }}</button>
+        </form>
+        <p class="muted">{{ t('maint.compact_wait') }}</p>
+      {% elif scan_running %}
+        {{ notice('warning', t('maint.err.scan_running'), action=t('maint.err.scan_running.action')) }}
+      {% endif %}
+    {% endif %}
+  {% endif %}
+</section>
+
+<section aria-labelledby="maint-backups">
+  <h2 id="maint-backups">{{ t('maint.backups_heading') }}</h2>
+  <p>{{ t('maint.backups_intro') }}</p>
+  {% if not backups %}
+    <p class="muted">{{ t('maint.backups_none') }}</p>
+  {% else %}
+    <p>{{ t('maint.backups_total_one', size=backups_total | size) if backups | length == 1 else t('maint.backups_total', n=backups | length, size=backups_total | size) }}</p>
+    <form method="get" action="{{ url_for('maintenance_delete_backups') }}" class="manage-form">
+      <table class="model-stats-table backups-table">
+        <caption class="sr-only">{{ t('maint.backups_heading') }}</caption>
+        <thead>
+          <tr>
+            {% if local %}<th scope="col"><span class="sr-only">{{ t('maint.backups_pick') }}</span></th>{% endif %}
+            <th scope="col">{{ t('maint.backups_made') }}</th>
+            <th scope="col">{{ t('maint.backups_reason') }}</th>
+            <th scope="col">{{ t('maint.backups_size') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for b in backups %}
+            <tr>
+              {% if local %}
+              <td><input type="checkbox" name="names" value="{{ b.name }}" id="backup-{{ loop.index }}"
+                         aria-label="{{ t('maint.backups_pick_one', when=b.made_at.strftime('%Y-%m-%d %H:%M')) }}"></td>
+              {% endif %}
+              <td><time datetime="{{ b.made_at.isoformat() }}">{{ b.made_at.strftime('%Y-%m-%d %H:%M') }}</time></td>
+              <td>{{ b.reason or t('maint.backups_reason_plain') }}{% if loop.first %} <span class="muted">({{ t('maint.backups_newest') }})</span>{% endif %}</td>
+              <td>{{ b.size | size }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if local %}
+      <p class="form-actions">
+        <button type="submit">{{ t('maint.backups_delete_picked') }}</button>
+        {% if backups | length > keep %}
+          <a class="button" href="{{ url_for('maintenance_delete_backups', keep=keep) }}">{{ t('maint.backups_delete_old', n=keep) }}</a>
+        {% endif %}
+      </p>
+      {% endif %}
+    </form>
+    <p class="muted">{{ t('maint.backups_where') }}</p>
+  {% endif %}
+</section>
+<script src="{{ url_for('static', filename='maintenance.js') }}"></script>
+{% endblock %}

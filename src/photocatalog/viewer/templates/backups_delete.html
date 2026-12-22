@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{{ t('maint.delete_title') }} - Photocatalog{% endblock %}
+{% block content %}
+{% from "_notice.html" import notice with context %}
+<h1>{{ t('maint.delete_title') }}</h1>
+<p>{{ t('maint.delete_intro_one', size=total | size) if chosen | length == 1 else t('maint.delete_intro', n=chosen | length, size=total | size) }}</p>
+{% if all_of_them %}
+  {{ notice('warning', t('maint.delete_all'), action=t('maint.delete_all_action')) }}
+{% elif includes_newest %}
+  {{ notice('warning', t('maint.delete_newest'), action=t('maint.delete_newest_action')) }}
+{% endif %}
+<ul class="setup-facts">
+  {% for b in chosen %}
+    <li>{{ b.made_at.strftime('%Y-%m-%d %H:%M') }} · {{ b.reason or t('maint.backups_reason_plain') }} · {{ b.size | size }}</li>
+  {% endfor %}
+</ul>
+<form method="post" action="{{ url_for('maintenance_delete_backups') }}" class="manage-form">
+  {% for b in chosen %}<input type="hidden" name="names" value="{{ b.name }}">{% endfor %}
+  <input type="hidden" name="expected" value="{{ chosen | length }}">
+  <button type="submit" class="danger">{{ t('maint.delete_button_one') if chosen | length == 1 else t('maint.delete_button', n=chosen | length) }}</button>
+</form>
+<p><a class="back" href="{{ url_for('maintenance_page') }}#maint-backups">{{ t('files.cancel') }}</a></p>
+{% endblock %}

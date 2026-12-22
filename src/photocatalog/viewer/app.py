@@ -12,12 +12,13 @@ import sys
 import threading
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import parse_qsl, urlencode, urlparse
 
 from werkzeug.datastructures import MultiDict
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_file, url_for
 
-from .. import bursts, config, db, filemods, firstrun, folderpicker, logging_setup, photoedit, providers, selections, thumbnails
+from .. import bursts, config, db, filemods, firstrun, folderpicker, logging_setup, maintenance, photoedit, providers, selections, thumbnails
 from ..filemods import FileChangeError
 from . import i18n, jobs
 
@@ -33,6 +34,16 @@ FILE_ERROR_CODES = (
     "verify_failed", "linked_file", "trash_failed", "no_trash", "reread_failed", "scan_running", "bad_request",
     "empty_selection", "selection_changed", "confirm_needed", "backup_failed",
 )
+
+# "Delete the old safety copies" keeps this many of the newest.
+KEEP_NEWEST_BACKUPS = 3
+
+
+class MaintenanceErrorBox(NamedTuple):
+    what: str
+    action: str
+    detail: str | None
+
 
 # Removing more photos than this at once from the grid needs a ticked confirmation as well.
 BULK_CONFIRM_ABOVE = 50
@@ -529,6 +540,18 @@ def create_app(db_path: Path, allowed_hosts: tuple[str, ...] = ()) -> Flask:
             if lang in i18n.TRANSLATIONS:
                 return lang
         return i18n.negotiate(request.headers.get("Accept-Language")) or i18n.DEFAULT_LANG
+
+    @app.template_filter("size")
+    def human_size(n) -> str:
+        """A byte count a person can read: 215 MB, 1.4 GB (decimal units, like the disk's own)."""
+        n = float(n or 0)
+        for unit in ("B", "KB", "MB", "GB", "TB"):
+            # round first, then look at the unit: 999.6 KB is "1.0 MB", not "1000 KB"
+            shown = round(n) if unit in ("B", "KB") or n >= 99.95 else round(n, 1)
+            if shown < 1000 or unit == "TB":
+                return f"{shown:.0f} {unit}" if unit in ("B", "KB") or shown >= 100 else f"{shown:.1f} {unit}"
+            n /= 1000
+        return ""
 
     @app.template_filter("basename")
     def basename(path: str) -> str:
@@ -1713,6 +1736,88 @@ def create_app(db_path: Path, allowed_hosts: tuple[str, ...] = ()) -> Flask:
             return redirect(url_for("setup_page", error="url"))
         firstrun.refresh_url()  # this running viewer uses the choice now, not after a restart
         return redirect(url_for("scan_page"))
+
+    # ---- looking after the catalog (FR-17; the logic is in maintenance.py) ----
+
+    def _maintenance_page(error: MaintenanceErrorBox | None = None, status: int = 200, check: bool = False):
+        conn = get_conn()
+        db_path = Path(app.config["DB_PATH"])
+        backups = maintenance.list_backups(db_path)
+        args = request.args
+        done = None
+        if args.get("compacted") == "1":
+            done = {"kind": "compact", "before": args.get("before", type=int, default=0),
+                    "after": args.get("after", type=int, default=0), "slimmed": args.get("slimmed", type=int, default=0),
+                    "backup": args.get("backup", "") if maintenance.is_backup_name(db_path, args.get("backup", "")) else ""}
+        elif args.get("deleted", type=int) is not None:
+            done = {"kind": "deleted", "n": args.get("deleted", type=int), "freed": args.get("freed", type=int, default=0)}
+        return render_template(
+            "maintenance.html",
+            info=maintenance.catalog_info(conn, db_path), stats=db.stats(conn), backups=backups,
+            backups_total=sum(b.size for b in backups), plan=maintenance.plan_compact(conn, db_path) if check else None,
+            done=done, error=error, local=request.remote_addr in _LOOPBACK_ADDRS, scan_running=_scan_running(),
+            keep=KEEP_NEWEST_BACKUPS,
+        ), status
+
+    def _maintenance_error(err: maintenance.MaintenanceError, status: int = 400):
+        lang = current_lang()
+        code = err.code if err.code in maintenance.ERROR_CODES else "compact_failed"
+        return _maintenance_page(MaintenanceErrorBox(
+            what=i18n.translate(lang, f"maint.err.{code}"), action=i18n.translate(lang, f"maint.err.{code}.action"),
+            detail=err.detail or None), status)
+
+    @app.route("/maintenance")
+    def maintenance_page():
+        # The check reads every stored EXIF block (a second or more on a big catalog): only this computer's
+        # own browser may ask for it, not whoever reaches the viewer through a proxy.
+        check = request.args.get("check") == "compact" and request.remote_addr in _LOOPBACK_ADDRS
+        return _maintenance_page(check=check)
+
+    @app.route("/maintenance/compact", methods=["POST"])
+    def maintenance_compact():
+        """Drop the unused stored EXIF and shrink the file, after a safety copy. It rewrites the whole catalog,
+        so only this computer's own browser may ask and not while a scan is writing to it."""
+        if request.remote_addr not in _LOOPBACK_ADDRS:
+            abort(403)
+        with jobs.hold_catalog() as held:  # no browser scan may start while the catalog is rewritten
+            if not held:
+                code = "scan_running" if _scan_running() else "catalog_busy"
+                return _maintenance_error(maintenance.MaintenanceError(code), 409)
+            try:
+                result = maintenance.compact(get_conn(), Path(app.config["DB_PATH"]))
+            except maintenance.MaintenanceError as err:
+                status = {"disk_full": 507, "catalog_busy": 409}.get(err.code, 500)
+                return _maintenance_error(err, status)
+        return redirect(url_for("maintenance_page", compacted=1, before=result.before, after=result.after,
+                                slimmed=result.slimmed, backup=result.backup))
+
+    @app.route("/maintenance/backups/delete", methods=["GET", "POST"])
+    def maintenance_delete_backups():
+        """Delete safety copies for good. GET is the review page (the copies named, or all but the newest
+        `keep`), POST does it. Only this computer's own browser may ask: a copy is a whole catalog."""
+        if request.remote_addr not in _LOOPBACK_ADDRS:
+            abort(403)
+        db_path = Path(app.config["DB_PATH"])
+        backups = maintenance.list_backups(db_path)
+        if "keep" in request.values:
+            names = maintenance.all_but_newest(backups, request.values.get("keep", type=int, default=KEEP_NEWEST_BACKUPS))
+        else:
+            names = request.values.getlist("names")
+        chosen = [b for b in backups if b.name in set(names)]
+        if request.method == "GET":
+            if not chosen:
+                return _maintenance_error(maintenance.MaintenanceError("nothing_selected"))
+            return render_template(
+                "backups_delete.html", chosen=chosen, total=sum(b.size for b in chosen),
+                includes_newest=bool(backups) and backups[0] in chosen, all_of_them=len(chosen) == len(backups),
+            )
+        if request.form.get("expected", type=int) != len(chosen):  # the folder changed after the page was shown
+            return _maintenance_error(maintenance.MaintenanceError("not_a_backup"), 409)
+        try:
+            deleted = maintenance.delete_backups(db_path, [b.name for b in chosen])
+        except maintenance.MaintenanceError as err:
+            return _maintenance_error(err, 500 if err.code == "delete_failed" else 400)
+        return redirect(url_for("maintenance_page", deleted=len(deleted), freed=sum(b.size for b in deleted)))
 
     @app.route("/scan/status")
     def scan_status():

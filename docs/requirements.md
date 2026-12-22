@@ -79,7 +79,7 @@ Image editing · import/copy into a managed library · sync or cloud storage · 
 ### Maintenance
 | ID | Requirement | P | Today |
 |---|---|---|---|
-| FR-17 | Stats, `prune`, compaction and restore-from-backup reachable **from the viewer**, with non-technical confirmations. | S | 🟡 (CLI only) |
+| FR-17 | Stats, `prune`, compaction and restore-from-backup reachable **from the viewer**, with non-technical confirmations. | S | 🟡 (`/maintenance`: statistics, compaction with a preview and a safety copy, and listing and deleting the safety copies; `prune` waits for offline volumes (FR-5) and restore is still by hand) |
 
 ### Extensibility
 Extension happens at **boundaries** (config, external programs, a documented database), not by importing the core's code. Only the core is covered by the invariants (D-14).
