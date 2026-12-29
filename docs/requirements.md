@@ -1,6 +1,6 @@
 # Photocatalog — Requirements
 
-Status: **draft v0.2** (2026-11-27). Priority: **M**ust / **S**hould / **C**ould.
+Status: **draft v0.2** (2026-11-27); the *Today* column was last checked on 2026-12-29. Priority: **M**ust / **S**hould / **C**ould.
 *Today* column: ✅ exists · 🟡 partial · ❌ missing · ❓ to verify in the code.
 
 ## 1. Purpose and users
@@ -15,7 +15,7 @@ Photocatalog catalogs and makes searchable the photos **already on disk**, witho
 |---|---|---|
 | INV-1 | **Local by default.** Nothing leaves the user's machine unless the user has explicitly set up a remote inference provider, after reading what is sent (FR-20 to FR-26). There is never telemetry. Even with a remote provider, only the downscaled image and the prompt are sent: never paths, EXIF or GPS. | 🟡 (the request carries only a resized, re-encoded JPEG: no EXIF, GPS or path; a remote provider is refused until the user consented to that endpoint) |
 | INV-2 | **Originals are read-only, except for what the user asks, one photo at a time.** The software never modifies, moves, renames or deletes the user's files on its own: a scan, a tagging run, `prune`, `dates` and every other command leave them alone. The viewer may move one photo's file to the system Trash, or rewrite one JPEG's capture date and keywords, only when the user has switched that on in the settings file (`[files] allow_changes`, off by default), asked for it on that photo, and confirmed after seeing what changes (FR-33, FR-34, D-18). Opening files or revealing them in the file manager is always allowed. | ✅ (`filemods.py`; the batch commands still never write a file) |
-| INV-3 | **Backup before bulk writes.** Any operation that rewrites or deletes catalog data in bulk first makes a safety copy. | ✅ (`tags`, `dates`, `prune`, `compact`, removing a selection from the grid) |
+| INV-3 | **Backup before bulk writes.** Any operation that rewrites or deletes catalog data in bulk first makes a safety copy. | ✅ (`tags`, `dates`, `prune`, `compact` (also from the viewer), removing photos from the grid, `bursts detect --apply` and `clear`; the automatic refresh of bursts rewrites only a derived column and makes no copy) |
 | INV-4 | **Derived data never poses as real data.** Estimated values (guessed dates) are always labeled, filterable, and never overwrite the original. | ✅ |
 | INV-5 | **Loopback only.** The viewer listens only on 127.0.0.1 and refuses other addresses; this is why it needs no authentication. | ✅ (`serve` refuses non-loopback hosts) |
 | INV-6 | **Identity = content hash** (SHA-256), not path. | ✅ |
@@ -24,7 +24,7 @@ The invariants apply to the **core**. Extensions and external commands run with 
 
 ## 3. Non-goals (v1)
 
-Image editing · import/copy into a managed library · sync or cloud storage · multi-user accounts · access from other devices · public API · **file management in the core** (move/rename/delete: deferred, see section 7; users can already do it with external tools, FR-27 to FR-29).
+Image editing · import/copy into a managed library · sync or cloud storage · multi-user accounts · access from other devices (a proxy on the same computer, `serve --allow-host`, can expose the viewer for browsing: without a login, and with nothing that acts on the computer) · public API · **file management in the core** (move/rename/delete: deferred, see section 7; users can already do it with external tools, FR-27 to FR-29).
 
 ## 4. Functional requirements
 
@@ -35,7 +35,7 @@ Image editing · import/copy into a managed library · sync or cloud storage · 
 | FR-2 | Incremental scan: unchanged files skipped; moves and copies recognized by content; remounted drives with different paths without re-hashing. | M | ✅ |
 | FR-3 | Scan can be interrupted and resumed; a failure on one file never stops the others. | M | ✅ |
 | FR-4 | Start and monitor a scan **from the viewer**, with folder picker and progress; no terminal. | M | ✅ |
-| FR-5 | **Offline volumes:** photos on an unplugged drive stay in the catalog, marked unavailable, and are not removed by `prune`. | S | ❓ |
+| FR-5 | **Offline volumes:** photos on an unplugged drive stay in the catalog, marked unavailable, and are not removed by `prune`. | S | ❌ |
 | FR-33 | **Remove a photo** from the viewer, two ways: from the catalog only (the file stays, scans skip it afterwards, `photocatalog removed` lists and releases them), or the file to the system Trash and the catalog entry together (never a permanent delete; with no Trash nothing happens). The file action needs `[files] allow_changes` and a confirmation page. | S | ✅ |
 | FR-34 | **Edit a photo's capture date and tags**, written into the JPEG (EXIF date, XMP keywords) and the catalog together, so a later scan does not undo or contradict either. Review page showing before and after, then confirmation; pixels are never re-encoded; RAW, HEIC and other formats are refused; a file with unusual metadata (or hard links, or several pictures in one file) is refused rather than rewritten; the new file is checked and swapped in with one rename. Needs `[files] allow_changes`. No undo (editing the values again is the way back); Finder tags are not carried over. | S | ✅ |
 | FR-35 | **Bursts:** recognise bursts (two or more shots of one camera at most a few seconds apart) from the camera model, the EXIF time and the file name alone, reading no image, so it works with the disk offline; a RAW+JPEG pair is one shot. Stored as derived data (`images.burst_id`, INV-4), refreshed at every scan, clearable (`bursts clear`); `bursts detect` is a dry run unless `--apply` (backup first, INV-3). The viewer lists the bursts with each shot's EXIF settings (a slow-shutter hint) and filters the grid by them (in any burst, in one burst, or **in none**: the grid's negative filter, which with the positive ones gives "the rest"), so the shots can be selected (FR-28). **No frame is chosen automatically**. | S | ✅ |
@@ -102,12 +102,12 @@ Extension happens at **boundaries** (config, external programs, a documented dat
 
 | ID | Requirement | P | Today |
 |---|---|---|---|
-| NFR-1 | **Scale: 100,000 photos.** Grid, filters, `/folders`, `/api/day-counts` stay responsive. Thresholds to be fixed (proposal: < 1 s p95) and verified on a synthetic catalog. | M | 🟡 (warm cache: every page ≤ 265 ms at 100k synthetic and ≤ 260 ms at 48.9k real, date tree included; cold cache and NAS not measured, see [benchmarks](benchmarks.md)) |
+| NFR-1 | **Scale: 100,000 photos.** Grid, filters, `/folders`, `/api/day-counts` stay responsive. Thresholds to be fixed (proposal: < 1 s p95) and verified on a synthetic catalog. | M | 🟡 (warm cache: every page ≤ 285 ms at 100k synthetic and ≤ 270 ms at 50.1k real, date tree included; cold cache and NAS not measured, see [benchmarks](benchmarks.md)) |
 | NFR-2 | **Cross-platform:** macOS, Windows, Linux with the same features; test suite in CI on all three. | M | ✅ (suite green on macOS, Windows, Linux × Python 3.10 and 3.14; the first run found two Windows path bugs in the viewer, now fixed) |
 | NFR-3 | **Data in the OS-standard directories** (Application Support / AppData / XDG), not `~/.photocatalog`. | S | 🟡 (new installs use the OS folders; an existing `~/.photocatalog` is kept and never moved; no migrate command) |
-| NFR-4a | **No terminal after installation.** One command (or shortcut) starts the app and opens the browser; scanning, setup, provider choice and maintenance all happen in the viewer. | M | 🟡 (`photocatalog` alone starts it and opens the browser; scanning and setup are in the viewer; maintenance and the remote provider's consent are not yet) |
+| NFR-4a | **No terminal after installation.** One command (or shortcut) starts the app and opens the browser; scanning, setup, provider choice and maintenance all happen in the viewer. | M | 🟡 (`photocatalog` alone starts it and opens the browser; scanning, setup and most of maintenance are in the viewer; `prune`, restoring a copy and the remote provider's consent are not yet) |
 | NFR-4b | **Installer per OS** (no Python, no pip) for non-technical users. Not delivered by setuptools; deferred past v1 (D-12). | S | ❌ (macOS launcher only) |
-| NFR-5 | Hardware needs are stated and degrade gracefully: smaller local model, remote provider, or catalog without tags. | M | ❌ |
+| NFR-5 | Hardware needs are stated and degrade gracefully: smaller local model, remote provider, or catalog without tags. | M | 🟡 (the Setup page reads the memory, suggests a model or none, and offers the other choices; not written down as hardware requirements) |
 | NFR-6 | **Understandable errors in the UI** (provider unreachable, drive not mounted, model missing, invalid API key), with a suggested action; technical detail stays in the log. | M | 🟡 |
 | NFR-7 | **Versioned schema migrations:** a catalog from an earlier version upgrades with no loss and no manual step. | M | ✅ (`PRAGMA user_version`, ordered migrations, backup first, newer catalogs refused; verified on a copy of the 48,708-photo catalog) |
 | NFR-8 | **Robust paths:** drive letters and UNC on Windows, case sensitivity, Unicode normalization (macOS NFD vs NFC) without identical files appearing moved or duplicated. | M | 🟡 (case and accent respelling fixed and tested on macOS; the suite passes on Windows CI, but drive letters and UNC are only covered where tests exercise them: no real-Windows or UNC scan has been run) |

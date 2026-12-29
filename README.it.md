@@ -14,9 +14,11 @@ I file RAW di Sony (`.ARW`), Canon (`.CR2`/`.CR3`), Nikon (`.NEF`) e Fujifilm (`
 
 ## Screenshot
 
-| Griglia del catalogo con filtri | Vista di dettaglio con tag, colore ed EXIF |
+| La libreria: date, foto, filtri | Una foto: tag, selezioni, colori, EXIF |
 | --- | --- |
-| ![Griglia del catalogo](docs/screenshot-grid.png) | ![Dettaglio immagine](docs/screenshot-detail.png) |
+| ![La libreria: date, foto, filtri](docs/screenshot-grid.it.jpg) | ![Una foto: tag, selezioni, colori, EXIF](docs/screenshot-detail.it.jpg) |
+| **Una selezione salvata** | **I burst** |
+| ![Una selezione salvata](docs/screenshot-selection.it.jpg) | ![I burst](docs/screenshot-bursts.it.jpg) |
 
 ## Setup
 
@@ -33,12 +35,13 @@ Se `gemma3:4b` non è scaricato ma ne hai un altro tra quelli noti (`qwen3-vl:8b
 ## Uso
 
 ```bash
-photocatalog scan ~/Pictures/Vacanze     # scansiona una cartella e aggiorna il catalogo
+photocatalog scan ~/Pictures/Vacanze     # scansiona una cartella e aggiorna il catalogo (--no-tag: solo catalogo, senza modello)
 photocatalog                              # avvia il viewer e lo apre nel browser (se è già avviato, lo apre soltanto)
 photocatalog serve                        # avvia il viewer su http://127.0.0.1:8765 (con --open apre anche il browser)
 photocatalog stop                         # lo ferma (o premi «Ferma il viewer» nella pagina)
 photocatalog serve --allow-host NOME      # dietro un proxy (es. `tailscale serve`): accetta NOME, le azioni sul Mac restano rifiutate
 photocatalog stats                        # statistiche sul catalogo
+photocatalog paths                        # dove stanno impostazioni, catalogo, miniature e log
 photocatalog prune                        # rimuove le voci di file non più esistenti (prima fa il backup)
 photocatalog compact                      # toglie i blob EXIF inutili dalle voci vecchie e riduce il DB (prima fa il backup)
 photocatalog bursts detect [--gap S] [--apply]  # trova i burst (scatti della stessa fotocamera a pochi secondi) dall'ora EXIF e dal nome dei file; prova a secco di default
@@ -46,6 +49,9 @@ photocatalog bursts clear                  # dimentica i burst (prima fa il back
 photocatalog removed [--release PERCORSO] # foto tolte dal catalogo con il file lasciato; le fa rivedere a uno scan
 photocatalog tags consolidate [--apply]   # unisce varianti di plurale/sinonimi/grafia dei tag (di default simula soltanto)
 photocatalog tags merge a b --into c      # unisce tag specifici in uno solo
+photocatalog dates infer [--apply]        # deduce una data per le foto che non ne hanno; prova a secco di default
+photocatalog dates clear                  # dimentica le date dedotte
+photocatalog provider setup               # tagga con un servizio remoto (vedi sotto; anche status, guide, forget)
 ```
 
 `serve` stampa ogni passo (apertura del catalogo, avvio, poi `READY … open http://127.0.0.1:8765/`) e si rifiuta di partire, spiegando perché, se la porta è già occupata. La porta predefinita è 8765, non 5000: su macOS il ricevitore AirPlay usa la 5000 e risponde `403 Forbidden` su IPv6, quindi `http://localhost:5000` non funziona nemmeno con questo server attivo su `127.0.0.1`. Il viewer non ha un login ed espone i percorsi delle tue foto, quindi ascolta solo su questo computer: `--host` accetta `127.0.0.1`, `::1` o `localhost` e rifiuta qualsiasi altro valore.
@@ -96,7 +102,6 @@ La pagina di dettaglio ha una sezione **Gestisci**.
 
 - **Rimuovi dal catalogo** toglie la foto dal catalogo e lascia il file com'è. Le scansioni successive saltano quel percorso, quindi non torna; `photocatalog removed` elenca queste foto e `photocatalog removed --release PERCORSO` (o `--release-all`) le fa rivedere alle scansioni. È sempre disponibile.
 - **Seleziona** (pulsante nella barra sotto le foto, con o senza filtri) permette di spuntare più foto, «seleziona questa pagina» o «seleziona tutti gli N risultati» dei filtri attuali, e di **rimuoverle dal catalogo** in un colpo solo: i file non vengono mai toccati. Una pagina mostra prima il numero e chiede conferma (sopra le 50 foto anche una casella da spuntare); prima di rimuovere il catalogo viene copiato (si tengono le ultime 3 di queste copie, le più vecchie vengono cancellate) e durante una scansione non succede niente. La selezione vive solo nella pagina.
-- Le **Selezioni** (il link «Selezioni» nell'intestazione) sono liste di foto con un nome e un ordine, salvate: un «edit» da consegnare, una selezione per un portfolio. Nella griglia spunta le foto (o «seleziona tutti gli N risultati») e scegli **Aggiungi** con una selezione esistente o «Nuova selezione…» e un nome; anche la pagina di una foto ha il modulo «Aggiungi a una selezione» e elenca le selezioni in cui si trova. La pagina di una selezione mostra le foto in ordine, con le frecce per spostarle, «Togli» (la foto esce dalla selezione, mai dal catalogo), nome e nota, **Ordina per** (data di scatto, nome del file, dimensione, data di aggiunta al catalogo, oppure l'ordine in cui le foto sono state aggiunte alla selezione (tenuto per ogni foto, anche per quelle aggiunte insieme; una foto tolta e rimessa con Annulla conta come aggiunta di nuovo), sempre nei due sensi: riscrive l'ordine della selezione, è un passo dello storico e quindi **Annulla** rimette il tuo ordine fatto a mano; le foto senza data vanno in fondo) ed **Esporta…**, che apre la finestra di sistema per scegliere la cartella (macOS, Windows, o `zenity`/`kdialog` su Linux; dove non c'è, la finestra ha un campo in cui scrivere il percorso; finché è aperta la finestra di esportazione non si chiude, e Esc nella finestra, o il suo pulsante, chiude la finestra di sistema) e poi una finestra per confermare e copiare: scrive `01_nome.jpg`, `02_nome.jpg`… nell'ordine della selezione in una cartella che indichi (la cartella scelta, o un percorso completo scritto a mano; si crea solo l'ultima cartella; l'ultima usata viene riproposta), ed è quella cartella che importi in Lightroom o in un altro programma. Legge soltanto gli originali e **non sovrascrive mai**: un file già presente viene segnalato e lasciato com'è, un originale che non si vede viene segnalato, e una copia interrotta a metà non lascia file parziali. Se un disco o una condivisione non è collegato, la finestra lo dice col nome (per la destinazione, o quando gli originali sono tutti su un disco che non c'è) e non copia niente né crea cartelle. La finestra rimanda anche all'elenco in **CSV** (posizione, nome file, percorso, data, camera, tag, in quest'ordine); senza JavaScript la pagina tiene il semplice link CSV e una sezione «Copia i file in una cartella». «Togli» toglie la foto sul posto, senza ricaricare la pagina, così in una selezione lunga non perdi il punto. **Annulla** e **Ripristina** (i pulsanti in cima alla pagina, o Cmd/Ctrl+Z e Maiusc+Cmd/Ctrl+Z) annullano o rifanno l'ultima cosa fatta alla selezione: foto aggiunte, tolte o spostate. Una sezione **Storico** elenca le ultime 50 azioni (foto aggiunte, tolte, spostate o ordinate; quelle annullate sono barrate) e subito dopo «Aggiungi» nella griglia anche il messaggio ha un pulsante **Annulla**, così un «tutti gli N risultati» fatto per sbaglio si annulla con un clic. Annulla le modifiche all'elenco, mai al catalogo né ai file; rinominare ed eliminare una selezione non sono nello storico. Al primo avvio il catalogo passa allo schema 7 (prima ne viene fatta una copia, `...pre-schema-7`) e le versioni precedenti non lo aprono più. Precedente/successiva su una foto aperta da una selezione seguono il suo ordine. Eliminare una selezione chiede conferma e lascia le foto. Se la destinazione sta dentro una cartella che scansioni, escludila (`[scan] exclude`) o le copie verranno catalogate come foto.
 - **Sposta il file nel cestino** mette l'originale nel cestino del sistema (da lì lo puoi recuperare) e toglie la foto dal catalogo. Non cancella mai per sempre: se il cestino non è disponibile (alcuni dischi di rete non ce l'hanno) non succede niente.
 - **Modifica data e tag** scrive la data di scatto (EXIF) e i tag (come parole chiave XMP) nel JPEG *e* nel catalogo insieme. Prima vedi il prima e il dopo e confermi. L'immagine non viene mai ricodificata: cambia solo l'intestazione davanti ai dati dell'immagine, e il file nuovo viene controllato prima di sostituire il vecchio. RAW, HEIC e altri formati vengono rifiutati; e anche un JPEG i cui metadati non si possono riscrivere senza rischi (la pagina dice perché). Le parole chiave che il file aveva già vengono sostituite dai tag che hai scritto. Non c'è un annulla: si modificano di nuovo i valori. Le etichette e i tag del Finder sul file non vengono mantenuti.
 
@@ -108,6 +113,10 @@ allow_changes = true
 ```
 
 Il viewer accetta queste richieste solo dalla macchina su cui gira, e solo se la pagina è stata raggiunta come `localhost` o `127.0.0.1`. Uno scan, il tagging e gli altri comandi non modificano mai i tuoi file.
+
+### Selezioni
+
+Le **Selezioni** (il link «Selezioni» nell'intestazione) sono liste di foto con un nome e un ordine, salvate: un «edit» da consegnare, una selezione per un portfolio. Nella griglia spunta le foto (o «seleziona tutti gli N risultati») e scegli **Aggiungi** con una selezione esistente o «Nuova selezione…» e un nome; anche la pagina di una foto ha il modulo «Aggiungi a una selezione» e elenca le selezioni in cui si trova. La pagina di una selezione mostra le foto in ordine, con le frecce per spostarle, «Togli» (la foto esce dalla selezione, mai dal catalogo), nome e nota, **Ordina per** (data di scatto, nome del file, dimensione, data di aggiunta al catalogo, oppure l'ordine in cui le foto sono state aggiunte alla selezione (tenuto per ogni foto, anche per quelle aggiunte insieme; una foto tolta e rimessa con Annulla conta come aggiunta di nuovo), sempre nei due sensi: riscrive l'ordine della selezione, è un passo dello storico e quindi **Annulla** rimette il tuo ordine fatto a mano; le foto senza data vanno in fondo) ed **Esporta…**, che apre la finestra di sistema per scegliere la cartella (macOS, Windows, o `zenity`/`kdialog` su Linux; dove non c'è, la finestra ha un campo in cui scrivere il percorso; finché è aperta la finestra di esportazione non si chiude, e Esc nella finestra, o il suo pulsante, chiude la finestra di sistema) e poi una finestra per confermare e copiare: scrive `01_nome.jpg`, `02_nome.jpg`… nell'ordine della selezione in una cartella che indichi (la cartella scelta, o un percorso completo scritto a mano; si crea solo l'ultima cartella; l'ultima usata viene riproposta), ed è quella cartella che importi in Lightroom o in un altro programma. Legge soltanto gli originali e **non sovrascrive mai**: un file già presente viene segnalato e lasciato com'è, un originale che non si vede viene segnalato, e una copia interrotta a metà non lascia file parziali. Se un disco o una condivisione non è collegato, la finestra lo dice col nome (per la destinazione, o quando gli originali sono tutti su un disco che non c'è) e non copia niente né crea cartelle. La finestra rimanda anche all'elenco in **CSV** (posizione, nome file, percorso, data, camera, tag, in quest'ordine); senza JavaScript la pagina tiene il semplice link CSV e una sezione «Copia i file in una cartella». «Togli» toglie la foto sul posto, senza ricaricare la pagina, così in una selezione lunga non perdi il punto. **Annulla** e **Ripristina** (i pulsanti in cima alla pagina, o Cmd/Ctrl+Z e Maiusc+Cmd/Ctrl+Z) annullano o rifanno l'ultima cosa fatta alla selezione: foto aggiunte, tolte o spostate. Una sezione **Storico** elenca le ultime 50 azioni (foto aggiunte, tolte, spostate o ordinate; quelle annullate sono barrate) e subito dopo «Aggiungi» nella griglia anche il messaggio ha un pulsante **Annulla**, così un «tutti gli N risultati» fatto per sbaglio si annulla con un clic. Annulla le modifiche all'elenco, mai al catalogo né ai file; rinominare ed eliminare una selezione non sono nello storico. Al primo avvio il catalogo passa allo schema 7 (prima ne viene fatta una copia, `...pre-schema-7`) e le versioni precedenti non lo aprono più. Precedente/successiva su una foto aperta da una selezione seguono il suo ordine. Eliminare una selezione chiede conferma e lascia le foto. Se la destinazione sta dentro una cartella che scansioni, escludila (`[scan] exclude`) o le copie verranno catalogate come foto.
 
 ### Tenere piccolo il vocabolario dei tag
 
@@ -263,7 +272,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-## Limiti noti (v1)
+## Limiti noti
 
 - Per i file RAW viene usata solo l'anteprima incorporata, non i dati reali del sensore — tag, colore dominante e thumbnail riflettono il JPEG generato dalla fotocamera, non uno sviluppo RAW completo.
 - Altri formati RAW oltre ARW/CR2/CR3/NEF/RAF potrebbero funzionare se supportati da LibRaw, ma non sono testati.
@@ -272,6 +281,6 @@ pytest
 
 ## Sviluppi futuri
 
-- Esportazione dei tag come keyword IPTC/XMP (via `exiftool`) per l'importazione in Adobe Lightroom.
-- Agire sulle foto selezionate nella griglia anche per altro che la rimozione: esportare in CSV solo quelle, aprirle con un'altra app. (Rimuoverle dal catalogo in blocco è già fatto: **Seleziona** nella barra sotto le foto; salvarle come selezione con nome che si esporta in CSV e si copia come file è fatto anch'esso: **Selezioni**.) Fare qualunque cosa ai *file* in blocco richiederebbe prima un backup e una conferma più forte della regola «una foto alla volta» di INV-2 (vedi D-18).
+- Esportare i tag di molte foto come parole chiave IPTC/XMP per Adobe Lightroom (oggi: un JPEG alla volta, con **Modifica data e tag**).
+- Aprire le foto selezionate con un'altra app, o eseguirci sopra un comando a scelta (conversione, esportazione). Rimuoverle dal catalogo, salvarle come **selezione**, esportarla in CSV e copiarne i file si può già fare. Fare qualunque cosa ai *file* in blocco richiederebbe prima un backup e una conferma più forte della regola «una foto alla volta» di INV-2 (vedi D-18).
 - Cliccare il colore dominante di una foto per filtrare la griglia su quel colore (la griglia mostrava quel colore come un pallino su ogni foto, che non faceva niente; è stato tolto).

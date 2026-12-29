@@ -1,6 +1,6 @@
 # UX/UI review of the viewer (Phase 2b)
 
-Status: **part 1 done** (heuristic review by the developer, fixes for what it found, automated floor). **Part 2 not done**: the people test, a screen-reader pass, and sizes below 500 px. Part 1 is not a substitute for part 2: it was done by the person who knows how the pages work.
+Status (2026-12-29): **part 1 done** (heuristic review by the developer, fixes for what it found, automated floor; the pages added since, bursts, selections, setup and maintenance, are under the automated checks but had no heuristic review of their own). **Part 2 not done**: the people test, a screen-reader pass, and sizes below 500 px. Part 1 is not a substitute for part 2: it was done by the person who knows how the pages work.
 
 ## 1. Heuristic review: findings
 
@@ -21,15 +21,15 @@ Method: every page (grid, filtered grid, no results, folders, detail, detail wit
 | 11 | The header could not wrap on a narrow window. | Low | Fixed. Not checked below 500 px (see part 2). |
 | 12 | The main photo on the detail page had empty `alt`. | Medium | Fixed: file name and tags. |
 | 13 | Sizes on the detail page are printed `1234.5 KB` in Italian too; dates in the grid/detail are not localised. | Low | Open (FR-15 text work). |
-| 14 | The multi-select tag list needs ⌘/Ctrl-click: slow with hundreds of tags and unclear on touch. | Medium | **Open**: needs a design (type-ahead chips), a feature-sized change, so proposed for after the people test shows whether it matters. |
-| 15 | `/folders` and the grid show the same filter bar with an Export button that exports the photos, not the folders. | Low | Open. |
-| 16 | Tagging errors and "retry" can only be done from the terminal; the detail page says so. | Medium | Open: Phase 3 (browser setup and maintenance). |
+| 14 | The multi-select tag list needs ⌘/Ctrl-click: slow with hundreds of tags and unclear on touch. | Medium | Fixed (Library layout): a search box lists the matching tags; chosen tags are removable pills. |
+| 15 | `/folders` and the grid show the same filter bar with an Export button that exports the photos, not the folders. | Low | Fixed (Library layout): Export CSV is in the grid's status bar only. |
+| 16 | Tagging errors and "retry" can only be done from the terminal; the detail page says so. | Medium | Open: Phase 3 (the Setup and Maintenance pages do not retry yet). |
 | 17 | The scan model had to be typed by hand, with no list and no hint that the default was not pulled. | High | Fixed: a list of what Ollama has pulled, text-only models apart, and a message with the `ollama pull` command when the default is missing or Ollama does not answer. Found by the author using the scan page. |
 | 18 | After stopping a scan there was no way back to the page it was started from, and no view of the work in progress from the catalog. | High | Fixed: an Activity panel on every page (status, Stop, Resume / Scan again, link to the scan page on that folder and model); `/scan` opens on the last folder and model. Found by the author. |
 
 ## 2. What the automated checks cover (and do not)
 
-`tests/test_viewer_accessibility.py`, on ten pages × two languages: one `main`, one `h1`, no skipped heading level, unique ids, every `aria-describedby`/skip-link target exists, every image has `alt`, every control, button and link has a name; every string the templates use exists in both languages; every text/background pair of the stylesheet is at least 4.5:1 in light and dark, focus ring and accent at least 3:1.
+`tests/test_viewer_accessibility.py`, on every page and its main states × two languages: one `main`, one `h1`, no skipped heading level, unique ids, every `aria-describedby`/skip-link target exists, every image has `alt`, every control, button and link has a name; every string the templates use exists in both languages; every text/background pair of the stylesheet is at least 4.5:1 in light and dark, focus ring and accent at least 3:1.
 
 It does **not** see: whether the focus order makes sense, whether a name is a *good* name, anything the scripts add after load (the calendar, the scan panel), zoom to 200 %, or any real screen reader. That is what the checklist below is for.
 
