@@ -4,8 +4,12 @@ Derived from [requirements.md](requirements.md) (v0.2+). Phases are ordered by *
 
 Rules that hold in every phase:
 - The author's real catalog (~48k photos) is the migration test. **Back it up before any phase that touches schema or data location** (phases 1 and 3).
-- Every behavior change ships with tests (the suite has 217 and never touches `~/.photocatalog`).
+- Every behavior change ships with tests (1,153 on 2026-12-29; the suite never touches `~/.photocatalog`).
 - New UI strings go to both languages; user-facing changes update README.md and README.it.md; `CLAUDE.md` is updated when the architecture changes.
+
+## Done outside the phases
+
+Added at the author's request, all merged: sorting of the grid, file format filter and previous/next (FR-11, FR-13); burst detection, with its page and filters (FR-35); saved selections with history and export to a folder (FR-36).
 
 ## Critical path
 
@@ -45,7 +49,7 @@ Goal: know what is true today on all three OSes and at 100k photos, so later pha
 
 ## Phase 1 — Foundations
 
-**Status (2026-11-28): implemented on branch `phase-1-foundations`.** Schema versioning, TOML profile, OS data folders (an existing `~/.photocatalog` is kept, never moved), tag synonyms and the author's model moved to `examples/profile-author.toml`, tag language and prompt, date settings, interface language from the browser. Left: a `migrate` command to move a legacy folder to the standard one (deliberately not done automatically), making the UI strings addable without editing code, and installing the author's profile on the author's machine.
+**Status (2026-11-28): implemented and merged (PR #2).** Schema versioning, TOML profile, OS data folders (an existing `~/.photocatalog` is kept, never moved), tag synonyms and the author's model moved to `examples/profile-author.toml`, tag language and prompt, date settings, interface language from the browser. Left: a `migrate` command to move a legacy folder to the standard one (deliberately not done automatically), making the UI strings addable without editing code, and installing the author's profile on the author's machine.
 
 Goal: change schema and settings safely, and stop the author's setup from living in code.
 
@@ -78,7 +82,9 @@ Goal: tagging works with local, remote-machine and remote-API models, with the u
 
 **Exit:** the same photos tagged through Ollama and the remote provider; the pre-run summary matches measured reality within an agreed margin; no key in files or logs.
 
-## Phase 2b — UX/UI review (proposed, between phases 2 and 3)
+## Phase 2b — UX/UI review (between phases 2 and 3)
+
+**Status (2026-12-29): part 1 done and merged** (heuristic review, fixes, accessibility floor, visual system, message pattern, remove and edit from the viewer; details in [ux-review.md](ux-review.md)). **Left:** the test with people who are not the author, the screen-reader and keyboard walkthrough, so the phase is not closed. Phase 3 started anyway.
 
 Goal: before Phase 3 builds new screens (first-run setup, error messages, maintenance), fix the interaction and visual foundations of the viewer, so those screens are built on them and not on habits that grew around one user. Today's UI is ~1,100 lines of templates and one 458-line stylesheet, written feature by feature; nobody but the author has used it, and the requirements have no usability or accessibility criterion at all (NFR-6 asks for understandable errors, nothing more).
 
@@ -101,6 +107,8 @@ Goal: before Phase 3 builds new screens (first-run setup, error messages, mainte
 
 Goal: a non-technical user finishes setup and does everything in the viewer.
 
+**Status (2026-12-29): in progress.** Done: the one command, the first-run setup (except the remote API), most of Maintenance. Left: the remote provider's consent and cost screens in the browser, the rest of the errors, offline volumes, `prune` and restore in the viewer, hardware guidance, and the checkpoint with a non-developer.
+
 | Item | Reqs | Size | Notes |
 |---|---|---|---|
 | One start command that opens the browser | NFR-4a | S | `photocatalog` with no arguments serves and opens the page. **Done** (`serve --open`; a viewer already running is only opened). |
@@ -115,6 +123,8 @@ Goal: a non-technical user finishes setup and does everything in the viewer.
 ## Phase 4 — Extensibility
 
 Goal: users take their data and photos to other tools.
+
+**Status (2026-12-29):** only selection (FR-28) is under way, with saved selections (FR-36). Nothing else is started.
 
 | Item | Reqs | Size | Notes |
 |---|---|---|---|

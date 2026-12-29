@@ -14,9 +14,11 @@ RAW files from Sony (`.ARW`), Canon (`.CR2`/`.CR3`), Nikon (`.NEF`), and Fujifil
 
 ## Screenshots
 
-| Catalog grid with filters | Detail view with tags, color, and EXIF |
+| The library: dates, photos, filters | A photo: tags, selections, colors, EXIF |
 | --- | --- |
-| ![Catalog grid](docs/screenshot-grid.png) | ![Image detail](docs/screenshot-detail.png) |
+| ![The library: dates, photos, filters](docs/screenshot-grid.jpg) | ![A photo: tags, selections, colors, EXIF](docs/screenshot-detail.jpg) |
+| **A saved selection** | **Bursts** |
+| ![A saved selection](docs/screenshot-selection.jpg) | ![Bursts](docs/screenshot-bursts.jpg) |
 
 ## Setup
 
@@ -33,12 +35,13 @@ If `gemma3:4b` is not pulled but another known model is (`qwen3-vl:8b-instruct`,
 ## Usage
 
 ```bash
-photocatalog scan ~/Pictures/Vacation     # scan a folder and update the catalog
+photocatalog scan ~/Pictures/Vacation     # scan a folder and update the catalog (--no-tag: catalog only, no model)
 photocatalog                               # start the viewer and open it in your browser (or just open it if it already runs)
 photocatalog serve                         # start the viewer at http://127.0.0.1:8765 (add --open to open the browser)
 photocatalog stop                          # stop it (or press "Stop viewer" in the page)
 photocatalog serve --allow-host NAME       # behind a reverse proxy (e.g. `tailscale serve`): accept NAME, read-only for the Mac
 photocatalog stats                         # catalog statistics
+photocatalog paths                         # where the settings file, catalog, thumbnails and logs are
 photocatalog prune                         # remove entries for files that no longer exist (backs up first)
 photocatalog compact                       # strip unused EXIF blobs from older entries and shrink the DB (backs up first)
 photocatalog bursts detect [--gap S] [--apply]  # find bursts (shots of one camera seconds apart) from the EXIF time and file names; dry run by default
@@ -46,6 +49,9 @@ photocatalog bursts clear                  # forget the bursts (backs up first)
 photocatalog removed [--release PATH]      # photos you took out of the catalog with their file kept; let scans see one again
 photocatalog tags consolidate [--apply]    # merge plural/synonym/spelling variants of tags (dry run by default)
 photocatalog tags merge a b --into c       # fold specific tags into one
+photocatalog dates infer [--apply]         # guess a date for photos that have none; dry run by default
+photocatalog dates clear                   # forget the guessed dates
+photocatalog provider setup                # tag with a remote service instead (see below; also status, guide, forget)
 ```
 
 `serve` logs each step (opening the catalog, starting, then `READY … open http://127.0.0.1:8765/`) and refuses to start, with an explanation, if its port is already taken. The default port is 8765, not 5000: on macOS the AirPlay Receiver owns 5000 and answers `403 Forbidden` on IPv6, so `http://localhost:5000` fails even while this server runs on `127.0.0.1`. **Stopping it:** press **Stop viewer** at the top of any page, run `photocatalog stop` (`--port` if you changed it), or press Ctrl+C in the terminal that runs it. If a browser-started scan is running it is stopped too (the page asks first): photos already analyzed are saved, the one being tagged stays pending. Both only work on this computer. A viewer started before this existed has no stop command: end that one by its process. The viewer has no login and exposes your photo paths, so it only listens on this computer: `--host` accepts `127.0.0.1`, `::1` or `localhost` and refuses anything else.
@@ -63,7 +69,7 @@ From another device (behind `--allow-host`) the page is read-only. **Restoring**
 
 ### Scanning from the browser
 
-The viewer has a **"+ Scansiona"** page (`/scan`) with a folder browser (shortcuts for Home/Desktop/Pictures/Documents/`/Volumes`, plus a path field) to pick a folder and start a scan without touching the terminal. The model is chosen from a list of what your Ollama has pulled (models that cannot read images are set apart); if the default is not pulled, or Ollama does not answer, the page says so and how to fix it, and the model name can still be typed. The page opens on the folder and model of your last scan. The scan runs in a background thread on the server and the page polls live progress (files seen, tagged, errors) until it's done — no need to keep the tab open, `photocatalog stats` or a refresh of `/scan` will show the same status. Only one scan runs at a time, and a **"Ferma lo scan in corso"** button appears while it's running to cancel it (it stops at the next file boundary, so it can take a while if it's mid-tag — up to the vision request timeout). Starting a scan on a very shallow path (like `/` or `/Users`) asks for confirmation first, since that could mean walking the entire disk.
+The viewer has a **"+ Scan"** page (`/scan`) with a folder browser (shortcuts for Home/Desktop/Pictures/Documents/`/Volumes`, plus a path field) to pick a folder and start a scan without touching the terminal. The model is chosen from a list of what your Ollama has pulled (models that cannot read images are set apart); if the default is not pulled, or Ollama does not answer, the page says so and how to fix it, and the model name can still be typed. The page opens on the folder and model of your last scan. The scan runs in a background thread on the server and the page polls live progress (files seen, tagged, errors) until it's done — no need to keep the tab open, `photocatalog stats` or a refresh of `/scan` will show the same status. Only one scan runs at a time, and a **"Stop the running scan"** button appears while it's running to cancel it (it stops at the next file boundary, so it can take a while if it's mid-tag — up to the vision request timeout). Starting a scan on a very shallow path (like `/` or `/Users`) asks for confirmation first, since that could mean walking the entire disk.
 
 ### Setup and first run
 
@@ -94,7 +100,6 @@ The detail page has a **Manage** section.
 
 - **Remove from the catalog** takes the photo out of the catalog and leaves the file alone. Later scans skip that path, so it does not come back; `photocatalog removed` lists these photos and `photocatalog removed --release PATH` (or `--release-all`) lets scans see them again. This is always available.
 - **Select** (button in the status bar under the photos, with or without filters) lets you tick several photos, "select this page" or "select all N results" of the current filters, and **remove them from the catalog** in one go: the files are never touched. A page shows the count first and asks you to confirm (above 50 photos, also to tick a box); the catalog is copied before anything is removed (the last 3 of these copies are kept, older ones are deleted), and nothing happens while a scan is running. The selection lives only in the page.
-- **Selections** (the "Selections" link in the header) are saved, named lists of photos with an order: an "edit" to hand over, a portfolio set. In the grid, tick photos (or "select all N results") and pick **Add** with an existing selection or "New selection…" and a name; a photo's page also has an "Add to a selection" form and lists the selections it is in. A selection's page shows the photos in order, with arrows to move each one, "Take out" (it leaves the selection, never the catalog), a name and a note, **Sort by** (date taken, file name, size, when it was added to the catalog, or the order the photos were added to the selection (kept for every photo, also those added together; a photo taken out and put back by Undo counts as added again), each both ways: it rewrites the selection's order, is one step of the history, so **Undo** brings your hand-made order back, and photos with no date go last) and **Export…**, which opens the system's own folder dialog (macOS, Windows, or `zenity`/`kdialog` on Linux; where there is none the window has a box to type the path in; while it is open the export window stays put, and Esc in the window, or its button, closes the system dialog) and then a window to confirm and copy: it writes `01_name.jpg`, `02_name.jpg`… in the order of the selection into a folder you name (the folder you chose, or a full path you type; only the last folder is created; the last one used is offered again), which is what you import into Lightroom or any other program. It only reads the originals and **never overwrites**: a file already there is reported and left alone, an original that cannot be seen is reported, and a copy that fails halfway leaves no partial file. If a disk or share is not connected, the window says so by name (for the destination, or when the originals are all on a disk that is not there) and copies nothing and creates no folder. The window also links to the list as **CSV** (position, file name, path, date, camera, tags, in that order); without JavaScript the page keeps the plain CSV link and a "Copy the files to a folder" section. Taking a photo out removes it on the spot, without reloading the page, so you keep your place in a long selection. **Undo** and **Redo** (the buttons at the top of the page, or Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z) take back or redo the last thing done to the selection: photos added, taken out or moved. A **History** section lists the last 50 actions (photos added, taken out, moved or sorted; the undone ones struck through), and right after "Add" in the grid the notice has an **Undo** button too, so a mistaken "all N results" is one click away. It undoes changes to the list, never to the catalog or the files; renaming and deleting a selection are not in the history. The catalog moves to schema 7 on first open (a copy, `...pre-schema-7`, is made first), and older versions cannot open it afterwards. Previous/next on a photo opened from a selection follow its order. Deleting a selection asks first and keeps the photos. If the destination is inside a folder you scan, exclude it (`[scan] exclude`) or the copies will be catalogued as photos.
 - **Move the file to the Trash** puts the original in the system Trash (you can get it back from there) and removes the photo from the catalog. It never deletes for good: if the Trash is not available (some network drives have none) nothing happens.
 - **Edit date and tags** writes the capture date (EXIF) and the tags (as XMP keywords) into the JPEG *and* the catalog together. You see the before and after first and confirm. The picture is never re-encoded: only the header in front of the image data changes, and the new file is checked before it replaces the old one. RAW, HEIC and other formats are refused; so is a JPEG whose metadata cannot be rewritten without risk (the page says why). Keywords the file already had are replaced by the tags you wrote. There is no undo: edit the values again. Finder labels and tags on the file are not carried over.
 
@@ -106,6 +111,10 @@ allow_changes = true
 ```
 
 The viewer accepts these requests only from the machine it runs on, and only when the page was reached as `localhost` or `127.0.0.1`. A scan, tagging and the other commands never modify your files.
+
+### Selections
+
+**Selections** (the "Selections" link in the header) are saved, named lists of photos with an order: an "edit" to hand over, a portfolio set. In the grid, tick photos (or "select all N results") and pick **Add** with an existing selection or "New selection…" and a name; a photo's page also has an "Add to a selection" form and lists the selections it is in. A selection's page shows the photos in order, with arrows to move each one, "Take out" (it leaves the selection, never the catalog), a name and a note, **Sort by** (date taken, file name, size, when it was added to the catalog, or the order the photos were added to the selection (kept for every photo, also those added together; a photo taken out and put back by Undo counts as added again), each both ways: it rewrites the selection's order, is one step of the history, so **Undo** brings your hand-made order back, and photos with no date go last) and **Export…**, which opens the system's own folder dialog (macOS, Windows, or `zenity`/`kdialog` on Linux; where there is none the window has a box to type the path in; while it is open the export window stays put, and Esc in the window, or its button, closes the system dialog) and then a window to confirm and copy: it writes `01_name.jpg`, `02_name.jpg`… in the order of the selection into a folder you name (the folder you chose, or a full path you type; only the last folder is created; the last one used is offered again), which is what you import into Lightroom or any other program. It only reads the originals and **never overwrites**: a file already there is reported and left alone, an original that cannot be seen is reported, and a copy that fails halfway leaves no partial file. If a disk or share is not connected, the window says so by name (for the destination, or when the originals are all on a disk that is not there) and copies nothing and creates no folder. The window also links to the list as **CSV** (position, file name, path, date, camera, tags, in that order); without JavaScript the page keeps the plain CSV link and a "Copy the files to a folder" section. Taking a photo out removes it on the spot, without reloading the page, so you keep your place in a long selection. **Undo** and **Redo** (the buttons at the top of the page, or Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z) take back or redo the last thing done to the selection: photos added, taken out or moved. A **History** section lists the last 50 actions (photos added, taken out, moved or sorted; the undone ones struck through), and right after "Add" in the grid the notice has an **Undo** button too, so a mistaken "all N results" is one click away. It undoes changes to the list, never to the catalog or the files; renaming and deleting a selection are not in the history. The catalog moves to schema 7 on first open (a copy, `...pre-schema-7`, is made first), and older versions cannot open it afterwards. Previous/next on a photo opened from a selection follow its order. Deleting a selection asks first and keeps the photos. If the destination is inside a folder you scan, exclude it (`[scan] exclude`) or the copies will be catalogued as photos.
 
 ### Keeping the tag vocabulary small
 
@@ -261,7 +270,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-## Known limitations (v1)
+## Known limitations
 
 - Only the embedded preview is used for RAW files, not the actual sensor data — tags, dominant color, and the thumbnail reflect the camera-generated JPEG preview, not a full RAW development.
 - Other RAW formats beyond ARW/CR2/CR3/NEF/RAF may still work if LibRaw supports them, but are untested.
@@ -270,6 +279,6 @@ pytest
 
 ## Future plans
 
-- Export tags as IPTC/XMP keywords (via `exiftool`) for import into Adobe Lightroom.
-- Act on the photos selected in the grid for more than removal: export just those to CSV, open them with another app. (Removing them from the catalog in one go is done: **Select** in the grid's status bar; saving them as a named selection that exports to CSV and copies the files is done too: **Selections**.) Doing anything to the *files* in bulk would need a backup first and a stronger confirmation than the one-photo-at-a-time rule of INV-2 (see D-18).
+- Export the tags of many photos as IPTC/XMP keywords for Adobe Lightroom (today: one JPEG at a time, with **Edit date and tags**).
+- Open the selected photos with another app, or run a command of your own on them (conversion, export). Removing them from the catalog, saving them as a **selection**, exporting it to CSV and copying its files are already there. Doing anything to the *files* in bulk would need a backup first and a stronger confirmation than the one-photo-at-a-time rule of INV-2 (see D-18).
 - Click a photo's dominant colour to filter the grid by it (the grid used to show that colour as a dot on each photo, which did nothing; it was removed).
